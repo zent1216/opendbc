@@ -111,7 +111,12 @@ def create_mdps_to_camera(packer, CAN, mdps, cam_lfa_alt):
 HANDS_OFF_ALERTS = (1, 2, 5, 6, 10, 21, 22)  # CCNC 0x161 ALERTS_2: 핸들 잡으세요·주의 경고 단계
 
 
-def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_blinker, blink_on):
+# 준파일럿: 계기판 테스트 (정차 중 옆 차선 칠하기 값 찾기). 번호 n → (신호, 값)
+CLUSTER_TEST_STEPS = ([("LANE_LEFT", v) for v in range(1, 8)] + [("LANE_RIGHT", v) for v in range(1, 8)] +
+                      [("LANE_HIGHLIGHT", v) for v in range(1, 16)])
+
+
+def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_blinker, blink_on, test_step=0):
   """준파일럿: 계기판 표시(CCNC 0x161)에 오픈파일럿이 인식한 차선과 조향 상태를 반영.
   조향 중일 때만 차선 등을 바꾸고(꺼져 있으면 LFA 아이콘만 끔), 나머지(경고·소리·속도·앞차 등)는 카메라 값 그대로."""
   values = dict(ccnc)
@@ -140,6 +145,11 @@ def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_
       values["SOUNDS_1"] = 0
       values["SOUNDS_2"] = 0
       values["SOUNDS_4"] = 0
+  if 0 < test_step <= len(CLUSTER_TEST_STEPS):
+    sig, val = CLUSTER_TEST_STEPS[test_step - 1]
+    values[sig] = val
+    if sig == "LANE_HIGHLIGHT":
+      values["LANE_HIGHLIGHT_DISTANCE"] = 30.0
   return packer.make_can_msg("CCNC_0x161", CAN.ECAN, values)
 
 

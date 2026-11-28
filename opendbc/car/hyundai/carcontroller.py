@@ -328,7 +328,8 @@ class CarController(CarControllerBase):
       # 계기판에 오픈파일럿이 인식한 차선 표시 (카메라 원본은 판다가 막고 바꾼 값으로 대신 보냄)
       for ccnc in CS.ccnc_frames:
         can_sends.append(hyundaicanfd.create_ccnc_display(self.packer, self.CAN, ccnc, CC.latActive, CC.hudControl,
-                                                          CS.out.leftBlinker, CS.out.rightBlinker, (self.frame // 50) % 2 == 0))
+                                                          CS.out.leftBlinker, CS.out.rightBlinker, (self.frame // 50) % 2 == 0,
+                                                          int(getattr(CC.cruiseControl, "junpilotClusterTest", 0))))
 
     # prevent LFA from activating on LKA steering cars by sending "no lane lines detected" to ADAS ECU
     if self.frame % 5 == 0 and lka_steering:

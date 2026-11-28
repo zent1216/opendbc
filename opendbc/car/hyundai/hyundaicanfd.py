@@ -242,6 +242,45 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
   return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values)
 
 
+CAM_STRONG_BRAKE = -2.0  # m/s^2
+
+
+def create_pv5_acc_control(packer, CAN, cam, counter, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control):
+  """준파일럿 PV5 롱컨: 카메라가 계산한 SCC_CONTROL을 복사해 가속·감속만 오파 값으로 바꿈.
+  카메라가 오파보다 더 세게 서려고 하면(순정 긴급제동·순정 크루즈 감속) 카메라 값을 그대로 보냄 (판다도 이것만 예외 허용).
+  돌려주는 값: (메시지, 실제로 보낸 가속(m/s^2), 카메라 값을 그대로 보냈는지)"""
+  jn = 5 / 50
+  if not enabled or gas_override:
+    a_val, a_raw = 0.0, 0.0
+  else:
+    a_raw = float(accel)
+    a_val = float(np.clip(accel, accel_last - jn, accel_last + jn))
+
+  values = {k: v for k, v in cam.items() if k != "CHECKSUM"}
+  values["COUNTER"] = counter % 256
+  cam_val, cam_raw = float(cam.get("aReqValue", 0.0)), float(cam.get("aReqRaw", 0.0))
+  cam_brakes = cam_val < -0.05 or cam_raw < -0.05
+  # 카메라가 정차 유지 중(순정은 RES를 눌러야 출발)이면 약한 정차 유지 제동은 따르지 않음 (오파가 출발할 수 있게).
+  # 세게 서려는 건(긴급제동 등) 정차 중이어도 그대로 통과
+  if cam.get("CRUISE_STANDSTILL", 0) == 1 and min(cam_val, cam_raw) > CAM_STRONG_BRAKE:
+    cam_brakes = False
+  if cam_brakes and (not enabled or min(cam_val, cam_raw) < min(a_val, a_raw) - 0.05):
+    return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values), min(cam_val, cam_raw), True
+
+  values.update({
+    "ACCMode": 0 if not enabled else (2 if gas_override else 1),
+    "MainMode_ACC": 1,
+    "StopReq": 1 if (enabled and stopping) else 0,
+    "aReqValue": a_val,
+    "aReqRaw": a_raw,
+    "VSetDis": set_speed,
+    "JerkLowerLimit": 5 if enabled else 1,
+    "JerkUpperLimit": 3.0,
+    "DISTANCE_SETTING": hud_control.leadDistanceBars,
+  })
+  return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values), a_val, False
+
+
 def create_spas_messages(packer, CAN, left_blink, right_blink):
   ret = []
 

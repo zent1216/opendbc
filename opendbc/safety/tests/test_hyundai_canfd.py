@@ -449,3 +449,50 @@ class TestHyundaiCanfdJunpilotPV5(TestHyundaiCanfdLFASteeringAltButtonsBase):
     self._rx(self._lfa_msg(True))
     self._rx(self._lfa_msg(False))
     self.assertTrue(self._tx(self._lfa_alt_msg(0, True)))
+
+
+class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
+  """junpilot: PV5 with openpilot longitudinal. Our SCC_CONTROL replaces the camera's; the camera's own braking
+  (stock AEB / ACC) may always pass through unchanged."""
+  PARAM = (HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.EV_GAS | HyundaiSafetyFlags.CAMERA_SCC |
+           HyundaiSafetyFlags.CANFD_ALT_BUTTONS | HyundaiSafetyFlags.JUNPILOT_PV5)
+
+  def setUp(self):
+    self.packer = common.CANPackerSafety("hyundai_canfd_generated")
+    self.safety = libsafety_py.libsafety
+    self.assertEqual(0, self.safety.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, int(self.PARAM)))
+    self.safety.init_tests()
+
+  def _scc(self, bus, a_val, a_raw):
+    return self.packer.make_can_msg_safety("SCC_CONTROL", bus, {"aReqValue": a_val, "aReqRaw": a_raw})
+
+  def _tx(self, msg):
+    return self.safety.safety_tx_hook(msg)
+
+  def test_tx_msgs_and_relay(self):
+    # camera's SCC_CONTROL is blocked from the car, ADRV_0x160 (AEB settings) is not
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1a0))
+    self.assertNotEqual(-1, self.safety.safety_fwd_hook(2, 0x160))
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x160, 0, bytes(16))))
+
+  def test_own_accel_limits(self):
+    self.safety.set_controls_allowed(False)
+    self.assertTrue(self._tx(self._scc(0, 0, 0)))
+    self.assertFalse(self._tx(self._scc(0, -1.0, -1.0)))
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._scc(0, -1.0, -1.0)))
+    self.assertTrue(self._tx(self._scc(0, 2.0, 2.0)))
+    self.assertFalse(self._tx(self._scc(0, -5.0, -5.0)))
+    self.assertFalse(self._tx(self._scc(0, 2.5, 2.5)))
+
+  def test_camera_braking_passthrough(self):
+    for allowed in (False, True):
+      self.safety.set_controls_allowed(allowed)
+      self.assertTrue(self.safety.safety_rx_hook(self._scc(2, -8.0, -7.5)))
+      self.assertTrue(self._tx(self._scc(0, -8.0, -7.5)))   # exactly the camera's request: allowed
+      self.assertFalse(self._tx(self._scc(0, -8.0, -7.4)))  # anything else beyond limits: blocked
+      self.assertFalse(self._tx(self._scc(0, -9.0, -9.0)))
+    # camera acceleration is never passed through beyond our limits
+    self.safety.set_controls_allowed(False)
+    self.safety.safety_rx_hook(self._scc(2, 1.0, 1.0))
+    self.assertFalse(self._tx(self._scc(0, 1.0, 1.0)))

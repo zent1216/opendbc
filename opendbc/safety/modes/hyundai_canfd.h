@@ -155,6 +155,13 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // junpilot (PV5 longitudinal): remember the camera's requested accel (see tx hook passthrough)
+  if (safety_setup.hyundai_canfd_junpilot_pv5 && safety_setup.hyundai_longitudinal && msg_matches(msg, 0x1a0U, 2U)) {
+    safety.junpilot_cam_accel_a = from_offset(GET_BYTES_LE(msg, 16, 2) & 0x7FFU, 1023);
+    safety.junpilot_cam_accel_b = from_offset(GET_BYTES_LE(msg, 17, 2) >> 4, 1023);
+    safety.junpilot_cam_accel_valid = true;
+  }
+
   // cruise state
   if (!safety_setup.hyundai_longitudinal && msg_matches(msg, 0x1a0U, scc_bus)) {
     // 1=enabled, 2=driver override
@@ -270,6 +277,15 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
       const bool raw_violation = longitudinal_accel_checks(desired_accel_raw, HYUNDAI_LONG_LIMITS);
       const bool val_violation = longitudinal_accel_checks(desired_accel_val, HYUNDAI_LONG_LIMITS);
       violation = raw_violation || val_violation;
+      // junpilot (PV5): the camera's own braking request may always pass through unchanged, even when
+      // openpilot is not engaged or it is beyond our limits (stock AEB / ACC braking stays available)
+      if (violation && safety_setup.hyundai_canfd_junpilot_pv5 && safety.junpilot_cam_accel_valid) {
+        const bool same = (desired_accel_raw == safety.junpilot_cam_accel_a) && (desired_accel_val == safety.junpilot_cam_accel_b);
+        const bool braking = (safety.junpilot_cam_accel_a <= 0) && (safety.junpilot_cam_accel_b <= 0);
+        if (same && braking) {
+          violation = false;
+        }
+      }
     } else {
       // only used to cancel on here
       const uint8_t acc_mode = (msg->data[8] >> 4) & 0x7U;
@@ -373,7 +389,25 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         SET_RX_CHECKS(hyundai_canfd_long_rx_checks, ret);
       }
 
-      if (safety_setup.hyundai_camera_scc) {
+      // junpilot (PV5): same as non-long PV5 plus our SCC_CONTROL (camera's blocked). The camera's ADRV_0x160
+      // (AEB settings) is NOT replaced, and PV5 uses its own rx checks (0x10B buttons, 0x35 counter).
+      static const CanMsg hyundai_canfd_pv5_long_tx_msgs[] = {
+        HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(2)
+        HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0)
+        HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, true)
+        {0xCB, 0, 24, .check_relay = true},   // LFA_ALT, angle steering
+        {0xEA, 2, 24, .check_relay = true},   // MDPS status to the camera
+        {0x161, 0, 32, .check_relay = true},  // CCNC cluster display
+      };
+      static const RxCheck hyundai_canfd_pv5_long_rx_checks[] = {
+        HYUNDAI_CANFD_PV5_RX_CHECKS(0)
+        HYUNDAI_CANFD_SCC_ADDR_CHECK(2)
+      };
+
+      if (junpilot_pv5) {
+        SET_RX_CHECKS(hyundai_canfd_pv5_long_rx_checks, ret);
+        SET_TX_MSGS(hyundai_canfd_pv5_long_tx_msgs, ret);
+      } else if (safety_setup.hyundai_camera_scc) {
         SET_TX_MSGS(hyundai_canfd_lfa_steering_camera_scc_tx_msgs, ret);
       } else {
         SET_TX_MSGS(HYUNDAI_CANFD_LFA_STEERING_LONG_TX_MSGS, ret);

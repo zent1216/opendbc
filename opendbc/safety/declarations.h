@@ -281,6 +281,11 @@ typedef struct {
   bool controls_allowed;
   bool junpilot_lat_allowed;  // junpilot: lateral-only (LFA button), survives brake and cruise cancel
   bool junpilot_lfa_pressed_prev;
+  // junpilot (PV5 longitudinal): last accel the camera requested in its own SCC_CONTROL (blocked from the car).
+  // Our SCC_CONTROL may carry exactly these values when the camera brakes harder (stock AEB / ACC braking passthrough)
+  bool junpilot_cam_accel_valid;
+  int junpilot_cam_accel_a;
+  int junpilot_cam_accel_b;
   bool relay_malfunction;
   bool gas_pressed;
   bool gas_pressed_prev;

@@ -90,6 +90,8 @@ class CarController(CarControllerBase):
     self.jp_gap = JunpilotGapSetter()
     self.jp_pv5 = CP.carFingerprint == CAR.KIA_PV5
     self.jp_resume_frame = -100
+    self.jp_acc_counter = 0
+    self.jp_cam_brake = False  # 롱컨: 카메라 제동을 그대로 보내는 중
     # 준파일럿 (PV5) 버튼 누르기: 원래 0x10B는 40ms마다 짝수 카운터로 옴. 그 사이에 홀수 카운터(원래+1)로
     # 버튼 프레임을 끼워 넣어 카운터가 겹치지 않게 함 (예전엔 한꺼번에 5개를 보내 원래 프레임과 겹쳐 절반쯤 무시됨)
     self.jp_btn_queue: list[int] = []
@@ -349,7 +351,16 @@ class CarController(CarControllerBase):
     if lka_steering and self.CP.flags & HyundaiFlags.CANFD_ENABLE_BLINKERS:
       can_sends.extend(hyundaicanfd.create_spas_messages(self.packer, self.CAN, CC.leftBlinker, CC.rightBlinker))
 
-    if self.CP.openpilotLongitudinalControl:
+    if self.CP.openpilotLongitudinalControl and self.jp_pv5:
+      # 준파일럿 PV5 롱컨: 카메라 SCC_CONTROL 복사 + 가속만 교체, 카메라 제동은 그대로 통과. 카메라의 0x160(AEB 설정)은 건드리지 않음
+      if self.frame % 2 == 0 and CS.cruise_info:
+        self.jp_acc_counter = (self.jp_acc_counter + 1) % 256
+        msg, sent_accel, self.jp_cam_brake = hyundaicanfd.create_pv5_acc_control(
+          self.packer, self.CAN, CS.cruise_info, self.jp_acc_counter, CC.enabled and CC.longActive, self.accel_last, accel,
+          stopping, CC.cruiseControl.override, set_speed_in_units, hud_control)
+        can_sends.append(msg)
+        self.accel_last = sent_accel if CC.enabled and CC.longActive else 0.0
+    elif self.CP.openpilotLongitudinalControl:
       if lka_steering:
         can_sends.extend(hyundaicanfd.create_adrv_messages(self.packer, self.CAN, self.frame))
       else:

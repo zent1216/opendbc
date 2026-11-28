@@ -280,6 +280,10 @@ class CarState(CarStateBase):
       # These are not used for engage/disengage since openpilot keeps track of state using the buttons
       ret.cruiseState.enabled = cp.vl["TCS"]["ACC_REQ"] == 1
       ret.cruiseState.standstill = False
+      if self.CP.carFingerprint == CAR.KIA_PV5:
+        # 준파일럿 롱컨: 카메라가 계산한 SCC_CONTROL(차로는 판다가 막음)을 기억해 두고,
+        # 카메라가 더 세게 서려고 하면(긴급제동 포함) 그 값을 그대로 보냄 (carcontroller)
+        self.cruise_info = copy.copy(cp_cam.vl["SCC_CONTROL"])
     else:
       cp_cruise_info = cp_cam if self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else cp
       ret.cruiseState.enabled = cp_cruise_info.vl["SCC_CONTROL"]["ACCMode"] in (1, 2)

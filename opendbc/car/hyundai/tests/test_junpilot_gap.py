@@ -171,3 +171,26 @@ def test_lfahda_copy_keeps_stock_bits():
   _, off, _ = hyundaicanfd.create_lfahda_copy(packer, CAN, v, False)
   assert bytes(on)[2:] == real[2:]           # 조향 중: 원본과 같음 (LFA 2)
   assert bytes(off)[2:5] == real[2:5] and bytes(off)[5] & 0x80 == 0 and bytes(off)[6] & 0x01 == 0  # 꺼짐: LFA 0
+
+
+def test_pv5_acc_control_camera_brake_passthrough():
+  """롱컨: 카메라가 오파보다 세게 서려면 카메라 값을 그대로 (정차 유지의 약한 제동은 제외)."""
+  from types import SimpleNamespace as NS
+  dbc = DBC[CAR.KIA_PV5][Bus.pt]
+  packer = CANPacker(dbc)
+  CAN = CanBus(None, fingerprint={0: {}, 1: {}, 2: {}})
+  hud = NS(leadDistanceBars=2)
+  cam = {"ACCMode": 1, "aReqValue": -6.0, "aReqRaw": -6.0, "CRUISE_STANDSTILL": 0, "VSetDis": 50}
+  _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, cam, 1, True, -0.5, -0.5, False, False, 50, hud)
+  assert pt and a == -6.0
+  # 오파가 더 세게 서려면 오파 값
+  cam2 = {**cam, "aReqValue": -0.3, "aReqRaw": -0.3}
+  _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, cam2, 1, True, -1.0, -1.0, False, False, 50, hud)
+  assert not pt and a == -1.0
+  # 꺼져 있어도 카메라 제동은 통과
+  _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, cam, 1, False, 0.0, 0.0, False, False, 50, hud)
+  assert pt
+  # 정차 유지(약한 제동)는 따르지 않음 → 오파 출발 가능
+  hold = {**cam, "aReqValue": -0.5, "aReqRaw": -0.5, "CRUISE_STANDSTILL": 1}
+  _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, hold, 1, True, 0.0, 0.5, False, False, 50, hud)
+  assert not pt and a > 0

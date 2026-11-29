@@ -358,6 +358,7 @@ class CarState(CarStateBase):
       # 우리 진행 곡률 (조향각 기준): 커브에서 옆 차 가로 위치를 경로 기준으로 보정
       curv = math.radians(ret.steeringAngleDeg) / max(self.CP.steerRatio, 1.0) / max(self.CP.wheelbase, 1.0)
       ret.junpilotCutInSpeed, ret.junpilotCutInDist = self.jp_cutin.update(tracks, ret.vEgo, DT_CTRL, curv)
+      ret.junpilotCutInLat = self.jp_cutin.y if ret.junpilotCutInSpeed > 0 else 0.0
 
     return ret
 

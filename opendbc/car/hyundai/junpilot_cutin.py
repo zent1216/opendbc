@@ -45,7 +45,7 @@ def straddling(t: dict, v_ego: float, curvature: float) -> tuple[float, float] |
   toward = -t["LAT_SPEED"] if y > 0 else t["LAT_SPEED"]
   if toward < -LAT_SPEED_MIN:  # 빠져나가는 중
     return None
-  return v_lead, d
+  return v_lead, d, t["LAT_DIST"]
 
 
 def candidate(t: dict, v_ego: float) -> tuple[float, float] | None:
@@ -63,7 +63,7 @@ def candidate(t: dict, v_ego: float) -> tuple[float, float] | None:
   toward = -vy if y > 0 else vy  # 우리 차선 쪽으로 다가오는 속도
   if toward < LAT_SPEED_MIN or (ay - LANE_EDGE) / toward > ENTER_TIME:
     return None
-  return v_lead, d
+  return v_lead, d, y
 
 
 class CutInDetector:
@@ -73,6 +73,7 @@ class CutInDetector:
     self.hold_t = 0.0      # 남은 유지 시간
     self.v = 0.0
     self.d = 0.0
+    self.y = 0.0  # 가로 위치 (화면 표시용)
 
   def update(self, tracks: list[dict], v_ego: float, dt: float, curvature: float = 0.0) -> tuple[float, float]:
     found = [c for t in tracks if (c := candidate(t, v_ego)) is not None]
@@ -83,8 +84,8 @@ class CutInDetector:
     if found:
       self.seen_t += dt
       if self.seen_t >= CONFIRM_TIME:
-        v, d = min(found, key=lambda c: c[1])  # 가장 가까운 차
-        self.v, self.d, self.hold_t = v, d, HOLD_TIME
+        v, d, y = min(found, key=lambda c: c[1])  # 가장 가까운 차
+        self.v, self.d, self.y, self.hold_t = v, d, y, HOLD_TIME
     else:
       self.seen_t = 0.0
     if self.hold_t > 0:

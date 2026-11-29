@@ -331,7 +331,7 @@ class CarController(CarControllerBase):
       for ccnc in CS.ccnc_frames:
         can_sends.append(hyundaicanfd.create_ccnc_display(self.packer, self.CAN, ccnc, CC.latActive, CC.hudControl,
                                                           CS.out.leftBlinker, CS.out.rightBlinker, (self.frame // 50) % 2 == 0,
-                                                          int(getattr(CC.cruiseControl, "junpilotClusterTest", 0))))
+                                                          int(getattr(CC.cruiseControl, "junpilotClusterTest", 0)), CC.enabled))
 
     # prevent LFA from activating on LKA steering cars by sending "no lane lines detected" to ADAS ECU
     if self.frame % 5 == 0 and lka_steering:
@@ -343,7 +343,7 @@ class CarController(CarControllerBase):
     # (직접 만들면 HDA·단속 표시용 다른 값이 0이 되고, LFA를 꺼도 아이콘이 켜져 있었음)
     if self.CP.flags & HyundaiFlags.ANGLE_CONTROL:
       for frame in CS.lfahda_frames:
-        can_sends.append(hyundaicanfd.create_lfahda_copy(self.packer, self.CAN, frame, CC.latActive))
+        can_sends.append(hyundaicanfd.create_lfahda_copy(self.packer, self.CAN, frame, CC.enabled))
     elif self.frame % 5 == 0 and (not lka_steering or lka_steering_long):
       can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled))
 

@@ -110,7 +110,18 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
   if (safety_setup.hyundai_canfd_junpilot_pv5 && msg_matches(msg, 0x10bU, pt_bus)) {
     const uint8_t pv5_btn = msg->data[10] & 0xFU;
     const uint8_t pv5_cruise_button = (pv5_btn <= 4U) ? pv5_btn : 0U;
+    const uint8_t pv5_button_prev = safety.cruise_button_prev;
     hyundai_common_cruise_buttons_check(pv5_cruise_button, pv5_btn == 8U);
+    if (safety_setup.hyundai_longitudinal) {
+      const bool released = (pv5_cruise_button != pv5_button_prev) &&
+                            ((pv5_button_prev == HYUNDAI_BTN_SET) || (pv5_button_prev == HYUNDAI_BTN_RESUME));
+      if (released) {
+        safety.junpilot_long_allowed = true;
+      }
+      if (pv5_cruise_button == HYUNDAI_BTN_CANCEL) {
+        safety.junpilot_long_allowed = false;
+      }
+    }
   }
 
   // junpilot (PV5): LFA button (CRUISE_BUTTONS_ALT2 0x10B, byte 10 bit 7) starts lateral-only control.
@@ -137,6 +148,9 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
   // brake press
   if (msg_matches(msg, 0x175U, pt_bus)) {
     safety.brake_pressed = GET_BIT(msg, 81U);
+    if (safety.brake_pressed) {
+      safety.junpilot_long_allowed = false;
+    }
   }
 
   // vehicle moving
@@ -277,6 +291,11 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
       const bool raw_violation = longitudinal_accel_checks(desired_accel_raw, HYUNDAI_LONG_LIMITS);
       const bool val_violation = longitudinal_accel_checks(desired_accel_val, HYUNDAI_LONG_LIMITS);
       violation = raw_violation || val_violation;
+      // junpilot (PV5): lateral-only (LFA) control also sets controls_allowed, so longitudinal needs its own permission
+      if (safety_setup.hyundai_canfd_junpilot_pv5 && !safety.junpilot_long_allowed &&
+          ((desired_accel_raw != 0) || (desired_accel_val != 0))) {
+        violation = true;
+      }
       // junpilot (PV5): the camera's own braking request may always pass through unchanged, even when
       // openpilot is not engaged or it is beyond our limits (stock AEB / ACC braking stays available)
       if (violation && safety_setup.hyundai_canfd_junpilot_pv5 && safety.junpilot_cam_accel_valid) {

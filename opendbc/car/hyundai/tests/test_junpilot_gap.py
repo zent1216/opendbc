@@ -187,9 +187,12 @@ def test_pv5_acc_control_camera_brake_passthrough():
   cam2 = {**cam, "aReqValue": -0.3, "aReqRaw": -0.3}
   _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, cam2, 1, True, -1.0, -1.0, False, False, 50, hud)
   assert not pt and a == -1.0
-  # 꺼져 있어도 카메라 제동은 통과
+  # 꺼져 있어도 센 카메라 제동은 통과, 약한 순정 크루즈 감속은 안 보냄
   _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, cam, 1, False, 0.0, 0.0, False, False, 50, hud)
   assert pt
+  weak = {**cam, "aReqValue": -0.3, "aReqRaw": -0.3}
+  m, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, weak, 1, False, 0.0, 0.0, False, False, 50, hud)
+  assert not pt and a == 0.0
   # 정차 유지(약한 제동)는 따르지 않음 → 오파 출발 가능
   hold = {**cam, "aReqValue": -0.5, "aReqRaw": -0.5, "CRUISE_STANDSTILL": 1}
   _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, hold, 1, True, 0.0, 0.5, False, False, 50, hud)

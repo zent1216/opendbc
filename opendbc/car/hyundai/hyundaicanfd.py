@@ -264,6 +264,9 @@ def create_pv5_acc_control(packer, CAN, cam, counter, enabled, accel_last, accel
   # 세게 서려는 건(긴급제동 등) 정차 중이어도 그대로 통과
   if cam.get("CRUISE_STANDSTILL", 0) == 1 and min(cam_val, cam_raw) > CAM_STRONG_BRAKE:
     cam_brakes = False
+  # 오파 롱컨이 꺼져 있을 땐 센 제동(긴급제동급)만 통과: 약한 순정 크루즈 감속까지 보내면 차가 크루즈 켜진 걸로 앎
+  if cam_brakes and not enabled and min(cam_val, cam_raw) > CAM_STRONG_BRAKE:
+    cam_brakes = False
   if cam_brakes and (not enabled or min(cam_val, cam_raw) < min(a_val, a_raw) - 0.05):
     return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values), min(cam_val, cam_raw), True
 

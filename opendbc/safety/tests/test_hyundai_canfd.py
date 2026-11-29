@@ -469,6 +469,18 @@ class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
   def _tx(self, msg):
     return self.safety.safety_tx_hook(msg)
 
+  def _btn(self, nibble=0, lfa=False):
+    dat = bytearray(16)
+    dat[10] = (nibble & 0xF) | (0x80 if lfa else 0)
+    return libsafety_py.make_CANPacket(0x10b, 0, bytes(dat))
+
+  def _press(self, nibble=0, lfa=False):
+    self.safety.safety_rx_hook(self._btn(nibble, lfa))
+    self.safety.safety_rx_hook(self._btn(0))
+
+  def _brake(self, pressed):
+    return self.packer.make_can_msg_safety("TCS", 0, {"DriverBraking": pressed})
+
   def test_tx_msgs_and_relay(self):
     # camera's SCC_CONTROL is blocked from the car, ADRV_0x160 (AEB settings) is not
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1a0))
@@ -479,7 +491,8 @@ class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
     self.safety.set_controls_allowed(False)
     self.assertTrue(self._tx(self._scc(0, 0, 0)))
     self.assertFalse(self._tx(self._scc(0, -1.0, -1.0)))
-    self.safety.set_controls_allowed(True)
+    self._press(2)  # SET
+    self.assertTrue(self.safety.get_controls_allowed())
     self.assertTrue(self._tx(self._scc(0, -1.0, -1.0)))
     self.assertTrue(self._tx(self._scc(0, 2.0, 2.0)))
     self.assertFalse(self._tx(self._scc(0, -5.0, -5.0)))
@@ -496,3 +509,25 @@ class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
     self.safety.set_controls_allowed(False)
     self.safety.safety_rx_hook(self._scc(2, 1.0, 1.0))
     self.assertFalse(self._tx(self._scc(0, 1.0, 1.0)))
+
+  def test_lfa_lateral_only_no_longitudinal(self):
+    self._press(lfa=True)
+    self.assertTrue(self.safety.get_controls_allowed())  # steering allowed
+    self.assertTrue(self._tx(self._scc(0, 0, 0)))
+    self.assertFalse(self._tx(self._scc(0, -1.0, -1.0)))  # but not acceleration
+    self._press(1)  # RES starts longitudinal
+    self.assertTrue(self._tx(self._scc(0, -1.0, -1.0)))
+
+  def test_brake_and_cancel_revoke_longitudinal(self):
+    for revoke in ("brake", "cancel"):
+      self.safety.init_tests()
+      self._press(lfa=True)
+      self._press(2)
+      self.assertTrue(self._tx(self._scc(0, 0.5, 0.5)))
+      if revoke == "brake":
+        self.safety.safety_rx_hook(self._brake(1))
+        self.safety.safety_rx_hook(self._brake(0))
+      else:
+        self._press(4)
+      self.assertFalse(self._tx(self._scc(0, 0.5, 0.5)))
+      self.assertTrue(self._tx(self._scc(0, 0, 0)))

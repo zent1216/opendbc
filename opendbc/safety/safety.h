@@ -179,6 +179,7 @@ static bool rx_msg_safety_check(const CANPacket_t *msg,
   if (!valid) {
     safety.controls_allowed = false;
     safety.junpilot_lat_allowed = false;
+    safety.junpilot_long_allowed = false;
   }
   return valid;
 }
@@ -295,6 +296,7 @@ static void tick_copy(void) {
       rx_checks_invalid = true;
       safety.controls_allowed = false;
       safety.junpilot_lat_allowed = false;
+      safety.junpilot_long_allowed = false;
     }
   }
 
@@ -308,6 +310,7 @@ static void heartbeat_check_copy(void) {
     if (safety.heartbeat_engaged_mismatches >= 3U) {
       safety.controls_allowed = false;
       safety.junpilot_lat_allowed = false;
+      safety.junpilot_long_allowed = false;
     }
   } else {
     safety.heartbeat_engaged_mismatches = 0U;

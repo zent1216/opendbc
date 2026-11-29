@@ -284,6 +284,9 @@ typedef struct {
   // junpilot (PV5 longitudinal): last accel the camera requested in its own SCC_CONTROL (blocked from the car).
   // Our SCC_CONTROL may carry exactly these values when the camera brakes harder (stock AEB / ACC braking passthrough)
   bool junpilot_cam_accel_valid;
+  // junpilot (PV5 longitudinal): openpilot longitudinal is allowed only after SET/RES (not by the LFA button),
+  // and is revoked by brake, cancel, invalid rx and heartbeat timeout (lateral-only control may continue)
+  bool junpilot_long_allowed;
   int junpilot_cam_accel_a;
   int junpilot_cam_accel_b;
   bool relay_malfunction;

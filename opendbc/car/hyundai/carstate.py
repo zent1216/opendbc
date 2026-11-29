@@ -281,6 +281,9 @@ class CarState(CarStateBase):
       ret.cruiseState.enabled = cp.vl["TCS"]["ACC_REQ"] == 1
       ret.cruiseState.standstill = False
       if self.CP.carFingerprint == CAR.KIA_PV5:
+        # PV5: ACC_REQ는 우리가 보낸 SCC_CONTROL을 차가 실행 중이라는 뜻이라 '순정 크루즈 켜짐'으로 보지 않음
+        # (그대로 두면 6초 뒤 cruiseMismatch). 오파가 꺼져 있을 땐 ACCMode 0만 보냄 (센 카메라 제동 통과만 예외)
+        ret.cruiseState.enabled = False
         # 준파일럿 롱컨: 카메라가 계산한 SCC_CONTROL(차로는 판다가 막음)을 기억해 두고,
         # 카메라가 더 세게 서려고 하면(긴급제동 포함) 그 값을 그대로 보냄 (carcontroller)
         self.cruise_info = copy.copy(cp_cam.vl["SCC_CONTROL"])

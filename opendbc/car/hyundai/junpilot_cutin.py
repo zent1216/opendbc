@@ -28,7 +28,7 @@ STRADDLE_TIME = 0.5
 CURVE_OFFSET_MAX = 0.3                  # m, 그 거리에서 경로가 이만큼 휘면 차선 물기 판단 안 함
 
 
-def straddling(t: dict, v_ego: float, curvature: float) -> tuple[float, float] | None:
+def straddling(t: dict, v_ego: float, curvature: float) -> tuple[float, float, float] | None:
   """차선을 물고 있는 차면 (속도, 거리)."""
   if t["VALID_CNT"] <= 10:
     return None
@@ -48,7 +48,7 @@ def straddling(t: dict, v_ego: float, curvature: float) -> tuple[float, float] |
   return v_lead, d, t["LAT_DIST"]
 
 
-def candidate(t: dict, v_ego: float) -> tuple[float, float] | None:
+def candidate(t: dict, v_ego: float) -> tuple[float, float, float] | None:
   """레이더 트랙 하나가 끼어드는 차면 (속도, 거리)를 돌려준다."""
   if t["VALID_CNT"] <= 10:
     return None

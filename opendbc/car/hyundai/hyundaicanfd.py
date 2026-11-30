@@ -112,8 +112,21 @@ HANDS_OFF_ALERTS = (1, 2, 3, 4, 5, 6, 10, 21, 22)  # CCNC 0x161 ALERTS_2: 핸들
 
 
 # 준파일럿: 계기판 테스트 (정차 중 옆 차선 칠하기 값 찾기). 번호 n → (신호, 값)
-CLUSTER_TEST_STEPS = ([("LANE_LEFT", v) for v in range(1, 8)] + [("LANE_RIGHT", v) for v in range(1, 8)] +
-                      [("LANE_HIGHLIGHT", v) for v in range(1, 16)])
+# 계기판 테스트 2차: 1차(옆 차선 칸·강조 값 하나씩)는 전부 안 보였음. 순정 로그에서 LANE_ZOOM이 늘 1(HIDDEN)이라
+# 여러 차선 화면(ZOOM=0)을 켠 상태에서 조합으로 다시 시도. 항목: (화면에 보일 이름, 바꿀 값들)
+_Z = {"LANE_ZOOM": 0}
+CLUSTER_TEST_STEPS = (
+  [("여러 차선 화면", dict(_Z)),
+   ("여러 차선 + 왼쪽 칸", {**_Z, "LANE_LEFT": 1}),
+   ("여러 차선 + 오른쪽 칸", {**_Z, "LANE_RIGHT": 1}),
+   ("여러 차선 + 양쪽 칸", {**_Z, "LANE_LEFT": 1, "LANE_RIGHT": 1})] +
+  [(f"왼쪽 칸 강조 {v}", {**_Z, "LANE_LEFT": 1, "LANE_HIGHLIGHT": v, "LANE_HIGHLIGHT_DISTANCE": 30.0}) for v in range(1, 6)] +
+  [(f"오른쪽 칸 강조 {v}", {**_Z, "LANE_RIGHT": 1, "LANE_HIGHLIGHT": v, "LANE_HIGHLIGHT_DISTANCE": 30.0}) for v in range(1, 6)] +
+  [(f"왼쪽 차로변경 아이콘 {v}", {**_Z, "LANE_LEFT": 1, "LCA_LEFT_ICON": v}) for v in range(1, 8)] +
+  [(f"왼쪽 화살표 + 아이콘 {v}", {**_Z, "LANE_LEFT": 1, "LCA_LEFT_ARROW": 1, "LCA_LEFT_ICON": v}) for v in range(1, 4)] +
+  [(f"왼쪽 사각지대 {v}", {**_Z, "LANE_LEFT": 1, "BCA_LEFT": v}) for v in (1, 2)] +
+  [(f"왼쪽 차선 색 {v}", {**_Z, "LANELINE_LEFT": v}) for v in (3, 5, 6, 7, 9, 10, 11, 12)]
+)
 
 
 def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_blinker, blink_on, test_step=0, engaged=None):
@@ -148,10 +161,7 @@ def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_
     values["LCA_LEFT_ARROW"] = 2 if left_blinker else 0
     values["LCA_RIGHT_ARROW"] = 2 if right_blinker else 0
   if 0 < test_step <= len(CLUSTER_TEST_STEPS):
-    sig, val = CLUSTER_TEST_STEPS[test_step - 1]
-    values[sig] = val
-    if sig == "LANE_HIGHLIGHT":
-      values["LANE_HIGHLIGHT_DISTANCE"] = 30.0
+    values.update(CLUSTER_TEST_STEPS[test_step - 1][1])
   return packer.make_can_msg("CCNC_0x161", CAN.ECAN, values)
 
 

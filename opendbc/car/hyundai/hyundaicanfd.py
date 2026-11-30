@@ -116,7 +116,8 @@ CLUSTER_TEST_STEPS = ([("LANE_LEFT", v) for v in range(1, 8)] + [("LANE_RIGHT", 
                       [("LANE_HIGHLIGHT", v) for v in range(1, 16)])
 
 
-def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_blinker, blink_on, test_step=0, engaged=None):
+def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_blinker, blink_on, test_step=0, engaged=None,
+                        long_set_speed=None):
   """준파일럿: 계기판 표시(CCNC 0x161)에 오픈파일럿이 인식한 차선과 조향 상태를 반영.
   조향 중일 때만 차선 등을 바꾸고(꺼져 있으면 LFA 아이콘만 끔), 나머지(경고·소리·속도·앞차 등)는 카메라 값 그대로."""
   values = dict(ccnc)
@@ -147,6 +148,9 @@ def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_
         values[key] = 0
     values["LCA_LEFT_ARROW"] = 2 if left_blinker else 0
     values["LCA_RIGHT_ARROW"] = 2 if right_blinker else 0
+  # 롱컨: 카메라는 버튼을 따로 받아 자기 설정속도를 들고 있음 → 계기판 설정속도는 오파 값으로 (화면과 같게)
+  if long_set_speed is not None and values.get("SETSPEED", 0):
+    values["SETSPEED_SPEED"] = int(round(long_set_speed))
   if 0 < test_step <= len(CLUSTER_TEST_STEPS):
     sig, val = CLUSTER_TEST_STEPS[test_step - 1]
     values[sig] = val

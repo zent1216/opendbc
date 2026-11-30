@@ -287,6 +287,9 @@ class CarState(CarStateBase):
         # 준파일럿 롱컨: 카메라가 계산한 SCC_CONTROL(차로는 판다가 막음)을 기억해 두고,
         # 카메라가 더 세게 서려고 하면(긴급제동 포함) 그 값을 그대로 보냄 (carcontroller)
         self.cruise_info = copy.copy(cp_cam.vl["SCC_CONTROL"])
+        # 카메라(순정)가 버튼으로 바꾼 차간거리 단계 = 계기판에 보이는 단계. 오파 롱컨도 이걸 따라감
+        cam_gap = int(cp_cam.vl["SCC_CONTROL"]["DISTANCE_SETTING"])
+        ret.junpilotCruiseGap = cam_gap if 1 <= cam_gap <= 4 else 0
     else:
       cp_cruise_info = cp_cam if self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else cp
       ret.cruiseState.enabled = cp_cruise_info.vl["SCC_CONTROL"]["ACCMode"] in (1, 2)

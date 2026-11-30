@@ -304,7 +304,8 @@ struct CarState {
   junpilotCutInSpeed @65 :Float32; # 옆 차선에서 끼어드는 차의 속도 (m/s, 0이면 없음)
   junpilotCutInDist @66 :Float32;  # 그 차까지 거리 (m)
   junpilotCutInLat @67 :Float32;   # 그 차의 가로 위치 (m, 레이더 기준 왼쪽 +)
-  junpilotRoadLimit @68 :Float32;  # 순정 내비가 알려주는 지금 도로 제한속도 (m/s, 0이면 모름)
+  junpilotRoadLimit @68 :Float32;
+  junpilotCamCruise @69 :Bool;     # 순정(카메라) 크루즈가 켜져 있음 = 계기판 크루즈 표시 (PV5 롱컨은 이걸 그대로 따라감)  # 순정 내비가 알려주는 지금 도로 제한속도 (m/s, 0이면 모름)
 }
 
 # ******* radar state @ 20hz *******

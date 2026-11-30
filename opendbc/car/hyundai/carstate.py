@@ -294,6 +294,8 @@ class CarState(CarStateBase):
         cam_set = cp_cam.vl["SCC_CONTROL"]["VSetDis"]
         main_on = cp_cam.vl["SCC_CONTROL"]["MainMode_ACC"] == 1
         ret.cruiseState.speed = cam_set * speed_factor if (main_on and 0 < cam_set < 255) else 0.0
+        # ACCMode 1 작동, 2 가속페달 오버라이드, 3 정차 유지 / 0 꺼짐, 4 일시정지(브레이크·취소)
+        ret.junpilotCamCruise = main_on and int(cp_cam.vl["SCC_CONTROL"]["ACCMode"]) in (1, 2, 3)
     else:
       cp_cruise_info = cp_cam if self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else cp
       ret.cruiseState.enabled = cp_cruise_info.vl["SCC_CONTROL"]["ACCMode"] in (1, 2)

@@ -1,6 +1,6 @@
 """준파일럿: 전방 레이더 트랙으로 옆 차선 차의 끼어들기를 미리 감지 (OPKR 끼어들기 감속 참고).
 
-두 경우를 '끼어들기'로 본다.
+세 경우를 '끼어들기'로 본다.
 1) 옆 차선(가로 1.2~3.3m)에서 움직이는 차가 우리 차선 쪽으로 옆걸음질(0.3m/s 이상)하고
    1.5초 안에 차선 경계(1.3m)에 닿을 것 같을 때
 2) 차선을 물고 있는 차: 가로 1.0~1.7m(레이더는 차의 가까운 쪽 끝을 줌, 보통 옆 차선 차는 2.0m 이상)에
@@ -66,8 +66,37 @@ def candidate(t: dict, v_ego: float) -> tuple[float, float, float] | None:
   return v_lead, d, y
 
 
+# 3) 바로 옆(앞으로 15m 안) 차가 붙어 들어올 때: 레이더가 주는 옆 속도는 가까운 거리에서 잘 안 맞아서
+#    같은 트랙의 가로 위치 변화를 직접 따라가 계산한다 (48번 주행: 4m 옆 차가 0.4m/s로 들어올 때 못 잡던 경우)
+NEAR_MAX_DIST = 15.0
+NEAR_SIDE_MAX = 2.3        # m, 이보다 바깥은 옆 차선 안쪽에 그대로 있는 차 (보통 2.0~3.0)
+NEAR_TOWARD_MIN = 0.3      # m/s, 가로 위치로 계산한 우리 쪽 다가오는 속도
+NEAR_ENTER_TIME = 2.5      # s
+NEAR_MOVING_MIN = 1.5      # m/s, 막히는 길 저속 끼어들기도 포함
+NEAR_PASSING = 2.0         # m/s, 우리가 이보다 빨리 지나치는 차는 앞으로 못 들어옴
+VY_TAU = 0.4               # s, 가로 속도 평활
+
+
+def near_candidate(t: dict, v_ego: float, vy_hist: float) -> tuple[float, float, float] | None:
+  if t["VALID_CNT"] <= 5:
+    return None
+  d, y = t["LONG_DIST"], t["LAT_DIST"]
+  v_lead = v_ego + t["REL_SPEED"]
+  if not (1.0 < d < NEAR_MAX_DIST) or v_lead < NEAR_MOVING_MIN or v_lead < v_ego - NEAR_PASSING:
+    return None
+  ay = abs(y)
+  if not (LANE_EDGE - 0.1 < ay < NEAR_SIDE_MAX):
+    return None
+  toward = -vy_hist if y > 0 else vy_hist
+  if toward < NEAR_TOWARD_MIN or (ay - LANE_EDGE) / toward > NEAR_ENTER_TIME:
+    return None
+  return v_lead, d, y
+
+
 class CutInDetector:
   def __init__(self):
+    self.prev: dict[int, tuple[float, float]] = {}  # 트랙 번호 → (거리, 가로)
+    self.vy: dict[int, float] = {}                   # 트랙 번호 → 가로 위치로 계산한 옆 속도
     self.seen_t = 0.0      # 연속으로 본 시간
     self.straddle_t = 0.0
     self.hold_t = 0.0      # 남은 유지 시간
@@ -77,6 +106,22 @@ class CutInDetector:
 
   def update(self, tracks: list[dict], v_ego: float, dt: float, curvature: float = 0.0) -> tuple[float, float]:
     found = [c for t in tracks if (c := candidate(t, v_ego)) is not None]
+    # 트랙별 가로 속도 (같은 물체로 보이면 이어서, 아니면 새로 시작)
+    k = min(dt / VY_TAU, 1.0)
+    for i, t in enumerate(tracks):
+      if t["VALID_CNT"] <= 0:
+        self.prev.pop(i, None)
+        self.vy.pop(i, None)
+        continue
+      d, y = t["LONG_DIST"], t["LAT_DIST"]
+      p = self.prev.get(i)
+      if p is not None and abs(d - p[0]) < 1.5 and abs(y - p[1]) < 0.5 and dt > 0:
+        self.vy[i] = self.vy.get(i, 0.0) + k * ((y - p[1]) / dt - self.vy.get(i, 0.0))
+      else:
+        self.vy[i] = 0.0
+      self.prev[i] = (d, y)
+      if (c := near_candidate(t, v_ego, self.vy[i])) is not None:
+        found.append(c)
     side = [c for t in tracks if (c := straddling(t, v_ego, curvature)) is not None]
     self.straddle_t = self.straddle_t + dt if side else 0.0
     if self.straddle_t >= STRADDLE_TIME:

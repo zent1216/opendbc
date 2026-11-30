@@ -28,6 +28,8 @@ PV5_STATUS_MSG = "CANFD_NAVI_STATUS_380"
 PV5_NO_COUNTER = ("ACCELERATOR", "MANUAL_SPEED_LIMIT_ASSIST", "CRUISE_BUTTONS_ALT2")  # 카운터가 2씩 증가
 
 
+JP_CUTIN_EVERY = 5  # 100Hz 중 5번에 1번 = 20Hz (레이더 주기)
+
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
@@ -68,6 +70,8 @@ class CarState(CarStateBase):
     self.buttons_counter = 0
     self.jp_navi = Pv5Navi() if CP.carFingerprint == CAR.KIA_PV5 else None
     self.jp_cutin = CutInDetector()
+    self.jp_cutin_frame = -1
+    self.jp_cutin_out = (0.0, 0.0, 0.0)
 
     self.cruise_info = {}
 
@@ -364,14 +368,17 @@ class CarState(CarStateBase):
       if message_fresh(cp, PV5_HDA_MSG, now) and valid_limit(hda_kph):
         ret.junpilotRoadLimit = hda_kph * CV.KPH_TO_MS
 
-    # 준파일럿: 옆 차선 끼어들기 감지 (레이더 트랙)
+    # 준파일럿: 옆 차선 끼어들기 감지 (레이더 트랙). 레이더가 20Hz라 계산도 20Hz로만 (콤마 부하 줄이기)
     if Bus.radar in can_parsers:
-      cpr = can_parsers[Bus.radar]
-      tracks = [cpr.vl[RADAR_MSG.format(a)] for a in RADAR_ADDRS]
-      # 우리 진행 곡률 (조향각 기준): 커브에서 옆 차 가로 위치를 경로 기준으로 보정
-      curv = math.radians(ret.steeringAngleDeg) / max(self.CP.steerRatio, 1.0) / max(self.CP.wheelbase, 1.0)
-      ret.junpilotCutInSpeed, ret.junpilotCutInDist = self.jp_cutin.update(tracks, ret.vEgo, DT_CTRL, curv)
-      ret.junpilotCutInLat = self.jp_cutin.y if ret.junpilotCutInSpeed > 0 else 0.0
+      self.jp_cutin_frame += 1
+      if self.jp_cutin_frame % JP_CUTIN_EVERY == 0:
+        cpr = can_parsers[Bus.radar]
+        tracks = [cpr.vl[RADAR_MSG.format(a)] for a in RADAR_ADDRS]
+        # 우리 진행 곡률 (조향각 기준): 커브에서 옆 차 가로 위치를 경로 기준으로 보정
+        curv = math.radians(ret.steeringAngleDeg) / max(self.CP.steerRatio, 1.0) / max(self.CP.wheelbase, 1.0)
+        v, d = self.jp_cutin.update(tracks, ret.vEgo, DT_CTRL * JP_CUTIN_EVERY, curv)
+        self.jp_cutin_out = (v, d, self.jp_cutin.y if v > 0 else 0.0)
+      ret.junpilotCutInSpeed, ret.junpilotCutInDist, ret.junpilotCutInLat = self.jp_cutin_out
 
     return ret
 

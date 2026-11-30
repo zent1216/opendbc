@@ -290,6 +290,10 @@ class CarState(CarStateBase):
         # 카메라(순정)가 버튼으로 바꾼 차간거리 단계 = 계기판에 보이는 단계. 오파 롱컨도 이걸 따라감
         cam_gap = int(cp_cam.vl["SCC_CONTROL"]["DISTANCE_SETTING"])
         ret.junpilotCruiseGap = cam_gap if 1 <= cam_gap <= 4 else 0
+        # 순정(카메라) 설정속도 = 계기판 숫자. 오파 롱컨도 이 숫자로 달림 (켜고 끌 때 숫자가 바뀌지 않게)
+        cam_set = cp_cam.vl["SCC_CONTROL"]["VSetDis"]
+        main_on = cp_cam.vl["SCC_CONTROL"]["MainMode_ACC"] == 1
+        ret.cruiseState.speed = cam_set * speed_factor if (main_on and 0 < cam_set < 255) else 0.0
     else:
       cp_cruise_info = cp_cam if self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else cp
       ret.cruiseState.enabled = cp_cruise_info.vl["SCC_CONTROL"]["ACCMode"] in (1, 2)

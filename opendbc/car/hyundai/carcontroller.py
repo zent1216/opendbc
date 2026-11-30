@@ -331,9 +331,7 @@ class CarController(CarControllerBase):
       for ccnc in CS.ccnc_frames:
         can_sends.append(hyundaicanfd.create_ccnc_display(self.packer, self.CAN, ccnc, CC.latActive, CC.hudControl,
                                                           CS.out.leftBlinker, CS.out.rightBlinker, (self.frame // 50) % 2 == 0,
-                                                          int(getattr(CC.cruiseControl, "junpilotClusterTest", 0)), CC.enabled,
-                                                          set_speed_in_units if (self.CP.openpilotLongitudinalControl and
-                                                                                 CC.enabled and CC.longActive) else None))
+                                                          int(getattr(CC.cruiseControl, "junpilotClusterTest", 0)), CC.enabled))
 
     # prevent LFA from activating on LKA steering cars by sending "no lane lines detected" to ADAS ECU
     if self.frame % 5 == 0 and lka_steering:

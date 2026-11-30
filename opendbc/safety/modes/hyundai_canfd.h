@@ -115,13 +115,21 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     if (safety_setup.hyundai_longitudinal) {
       const bool released = (pv5_cruise_button != pv5_button_prev) &&
                             ((pv5_button_prev == HYUNDAI_BTN_SET) || (pv5_button_prev == HYUNDAI_BTN_RESUME));
-      if (released) {
+      // 크루즈 버튼(메인)을 떼도 순정처럼 바로 켬
+      const bool main_released = (pv5_btn != 8U) && safety.junpilot_main_prev;
+      if (main_released) {
+        safety.controls_allowed = true;
+      }
+      if (released || main_released) {
         safety.junpilot_long_allowed = true;
+        // 롱컨으로 켠 뒤에도 브레이크·급조향 해제 때 조향은 유지 (openpilot은 조향만 모드로 넘어감)
+        safety.junpilot_lat_allowed = true;
       }
       if (pv5_cruise_button == HYUNDAI_BTN_CANCEL) {
         safety.junpilot_long_allowed = false;
       }
     }
+    safety.junpilot_main_prev = (pv5_btn == 8U);
   }
 
   // junpilot (PV5): LFA button (CRUISE_BUTTONS_ALT2 0x10B, byte 10 bit 7) starts lateral-only control.

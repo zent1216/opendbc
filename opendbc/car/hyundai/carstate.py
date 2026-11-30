@@ -5,7 +5,7 @@ import math
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.hyundai.junpilot_navi import Pv5Navi, message_fresh
+from opendbc.car.hyundai.junpilot_navi import Pv5Navi, message_fresh, valid_limit
 from opendbc.car.hyundai.junpilot_cutin import CutInDetector, RADAR_ADDRS, RADAR_MSG
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, Buttons, CarControllerParams
@@ -350,6 +350,10 @@ class CarState(CarStateBase):
                                         cp_alt.vl[PV5_STATUS_MSG], message_fresh(cp_alt, PV5_STATUS_MSG, now),
                                         ret.vEgo, DT_CTRL)
       ret.junpilotNaviKind, ret.junpilotNaviLimit = kind, limit
+      # 지금 도로 제한속도 (크루즈 처음 켤 때 설정속도로 씀)
+      hda_kph = int(cp.vl[PV5_HDA_MSG].get("SPEED_LIMIT", 0))
+      if message_fresh(cp, PV5_HDA_MSG, now) and valid_limit(hda_kph):
+        ret.junpilotRoadLimit = hda_kph * CV.KPH_TO_MS
 
     # 준파일럿: 옆 차선 끼어들기 감지 (레이더 트랙)
     if Bus.radar in can_parsers:

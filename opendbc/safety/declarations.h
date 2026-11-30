@@ -287,6 +287,7 @@ typedef struct {
   // junpilot (PV5 longitudinal): openpilot longitudinal is allowed only after SET/RES (not by the LFA button),
   // and is revoked by brake, cancel, invalid rx and heartbeat timeout (lateral-only control may continue)
   bool junpilot_long_allowed;
+  bool junpilot_main_prev;  // junpilot (PV5): cruise main button was held on the previous frame
   int junpilot_cam_accel_a;
   int junpilot_cam_accel_b;
   bool relay_malfunction;

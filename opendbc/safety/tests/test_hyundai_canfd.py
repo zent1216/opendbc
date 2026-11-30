@@ -518,6 +518,24 @@ class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
     self._press(1)  # RES starts longitudinal
     self.assertTrue(self._tx(self._scc(0, -1.0, -1.0)))
 
+  def test_main_button_engages(self):
+    # 크루즈(메인) 버튼을 떼면 바로 켜짐 (순정처럼)
+    self.safety.set_controls_allowed(False)
+    self.safety.safety_rx_hook(self._btn(8))
+    self.assertFalse(self._tx(self._scc(0, -1.0, -1.0)))  # 누르고 있는 동안은 아직
+    self.safety.safety_rx_hook(self._btn(0))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self._tx(self._scc(0, -1.0, -1.0)))
+
+  def test_brake_keeps_steering_after_set(self):
+    # SET으로 켠 뒤 브레이크: 가감속은 막히고 조향은 계속 허용 (openpilot은 조향만 모드)
+    self.safety.set_controls_allowed(False)
+    self._press(2)
+    self.safety.safety_rx_hook(self._brake(1))
+    self.safety.safety_rx_hook(self._brake(0))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self._tx(self._scc(0, 0.5, 0.5)))
+
   def test_brake_and_cancel_revoke_longitudinal(self):
     for revoke in ("brake", "cancel"):
       self.safety.init_tests()

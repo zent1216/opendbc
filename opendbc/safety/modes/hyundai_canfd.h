@@ -127,7 +127,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
       }
       if (pv5_cruise_button == HYUNDAI_BTN_CANCEL) {
         safety.junpilot_long_allowed = false;
-        // OK 버튼: 순정 크루즈가 일시정지(4)일 때 누르면 순정이 다시 켜짐 → 뗄 때 오파도 다시 켬 (순정과 같게)
+        // 크루즈 일시정지/재개 버튼: 순정이 일시정지(4)일 때 누르면 순정이 다시 켜짐 → 뗄 때 오파도 다시 켬 (순정과 같게)
         if (pv5_button_prev != HYUNDAI_BTN_CANCEL) {
           safety.junpilot_ok_resume = (safety.junpilot_cam_mode == 4U);
         }

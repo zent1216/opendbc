@@ -289,7 +289,7 @@ typedef struct {
   bool junpilot_long_allowed;
   bool junpilot_main_prev;  // junpilot (PV5): cruise main button was held on the previous frame
   // junpilot (PV5 longitudinal): camera SCC_CONTROL ACCMode (0 off, 1 on, 2 gas override, 3 standstill, 4 paused)
-  // and whether the OK (pause/resume, nibble 4) button was pressed while stock cruise was paused
+  // and whether the cruise pause/resume button (nibble 4) was pressed while stock cruise was paused
   uint8_t junpilot_cam_mode;
   bool junpilot_ok_resume;
   int junpilot_cam_accel_a;

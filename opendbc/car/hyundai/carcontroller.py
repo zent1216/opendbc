@@ -70,9 +70,9 @@ TURN_YIELD_RELEASE_TIME = 1.5  # s, 양보가 끝난 뒤 이 시간에 걸쳐 �
 TURN_YIELD_RELEASE_TAU = 0.8   # s, 그동안 목표 각도를 이만큼 천천히 따라감
 TURN_YIELD_RELEASE_GAIN_UP = 0.6
 TURN_YIELD_RELEASE_RATE = 30.  # deg/s, 그동안 핸들 각도를 이보다 빨리 바꾸지 않음
-TURN_YIELD_TORQUE = 80.        # 깜빡이를 켠 상태에서 이만큼만 돌려도 양보 (평소 250)
-TURN_YIELD_GAIN = 20.          # 양보 중 조향 힘 (평소 234, 운전자 개입 85)
-TURN_YIELD_GAIN_DOWN = 8.      # 프레임당, 약 0.3초 만에 내려감
+TURN_YIELD_TORQUE = 55.        # 깜빡이를 켠 상태에서 이만큼만 돌려도 양보 (평소 250). 80→55: 더 살짝 돌려도 넘겨줌
+TURN_YIELD_GAIN = 8.           # 양보 중 조향 힘 (평소 234, 운전자 개입 85). 20→8: 넘겨준 뒤 잡는 느낌 줄임
+TURN_YIELD_GAIN_DOWN = 15.      # 프레임당, 약 0.15초 만에 내려감
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -167,7 +167,7 @@ class CarController(CarControllerBase):
         self.turn_yield = True
       elif self.turn_yield:
         # 핸들을 풀면서 깜빡이가 자동으로 꺼져도, 운전자가 아직 핸들을 잡고 있으면 양보를 유지
-        if not CC.latActive or tq < TURN_YIELD_TORQUE * 0.5 or CS.out.vEgoRaw > yield_speed + 10. / 3.6:
+        if not CC.latActive or tq < 40. or CS.out.vEgoRaw > yield_speed + 10. / 3.6:
           self.turn_yield = False
       if was_yield and not self.turn_yield:
         self.turn_release = TURN_YIELD_RELEASE_TIME

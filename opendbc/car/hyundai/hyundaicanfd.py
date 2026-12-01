@@ -286,6 +286,9 @@ def create_pv5_acc_control(packer, CAN, cam, counter, enabled, accel_last, accel
     "ACCMode": 0 if not enabled else (2 if gas_override else 1),
     "MainMode_ACC": 1,
     "StopReq": 1 if (enabled and stopping) else 0,
+    # 카메라(순정)는 정차 뒤 RES를 받기 전까지 '정차 유지' 상태로 남아서, 그 값을 그대로 복사하면 오파가 출발해 달리는 중에도
+    # 계기판에 '전방 차량 출발 시 스위치 또는 페달을 조작하십시오'가 계속 뜸. 오파가 정차 중일 때만 카메라 값을 따른다
+    "CRUISE_STANDSTILL": int(cam.get("CRUISE_STANDSTILL", 0)) if (enabled and stopping) else 0,
     "aReqValue": a_val,
     "aReqRaw": a_raw,
     "VSetDis": set_speed,

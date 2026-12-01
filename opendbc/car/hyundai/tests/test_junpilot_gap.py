@@ -197,3 +197,9 @@ def test_pv5_acc_control_camera_brake_passthrough():
   hold = {**cam, "aReqValue": -0.5, "aReqRaw": -0.5, "CRUISE_STANDSTILL": 1}
   _, a, pt = hyundaicanfd.create_pv5_acc_control(packer, CAN, hold, 1, True, 0.0, 0.5, False, False, 50, hud)
   assert not pt and a > 0
+  # 카메라가 정차 유지 상태로 남아 있어도, 오파가 달리는 중이면 계기판 '정차 유지(RES 누르세요)' 표시는 끔
+  m, _, _ = hyundaicanfd.create_pv5_acc_control(packer, CAN, hold, 1, True, 0.0, 0.5, False, False, 50, hud)
+  assert m[1][9] & 0x10 == 0
+  # 오파도 정차 중이면 카메라 값 그대로
+  m, _, _ = hyundaicanfd.create_pv5_acc_control(packer, CAN, hold, 1, True, 0.0, 0.0, True, False, 50, hud)
+  assert m[1][9] & 0x10 == 0x10

@@ -141,11 +141,6 @@ class CarInterface(CarInterfaceBase):
     ret.openpilotLongitudinalControl = alpha_long and ret.alphaLongitudinalAvailable
     ret.pcmCruise = not ret.openpilotLongitudinalControl
     ret.longitudinalActuatorDelay = 0.5
-    if candidate == CAR.KIA_PV5:
-      # 준파일럿: PV5는 가속 요청 0이 '속도 유지'가 아니라 서서히 줄어드는 쪽이라(공기·구름 저항, 언덕) 정속에서 오르내림 반복.
-      # 요청 가속과 실제 가속 차이를 천천히 메꾸는 적분만 약하게 둠 (출력은 판다·가속 한도 안에서만)
-      ret.longitudinalTuning.kiBP = [0., 5., 20.]
-      ret.longitudinalTuning.kiV = [0.0, 0.15, 0.25]
 
     if ret.openpilotLongitudinalControl:
       ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.LONG.value

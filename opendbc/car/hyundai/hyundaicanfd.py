@@ -255,9 +255,15 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
 
 
 CAM_STRONG_BRAKE = -2.0  # m/s^2
+# 롱컨 중 카메라(순정 크루즈) 감속을 대신 보내는 기준. 예전엔 -0.05만 돼도 넘겨서 주행 시간의 60~90%를 순정이 잡았음
+# (오파 가속 ↔ 순정 미세 감속이 번갈아 나가 울컥거림, 앞차 간격도 순정 기준으로 멀어짐) → 확실히 서려 할 때만 넘김
+CAM_PASS_BRAKE = -1.0      # 이보다 세게 서려 할 때만
+CAM_PASS_MARGIN = 0.3      # 그리고 오파보다 이만큼 더 세게
+CAM_PASS_RELEASE = -0.5    # 넘기는 중이면 카메라가 이보다 약해질 때까지 유지 (왔다 갔다 방지)
 
 
-def create_pv5_acc_control(packer, CAN, cam, counter, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control):
+def create_pv5_acc_control(packer, CAN, cam, counter, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control,
+                           passing=False):
   """준파일럿 PV5 롱컨: 카메라가 계산한 SCC_CONTROL을 복사해 가속·감속만 오파 값으로 바꿈.
   카메라가 오파보다 더 세게 서려고 하면(순정 긴급제동·순정 크루즈 감속) 카메라 값을 그대로 보냄 (판다도 이것만 예외 허용).
   돌려주는 값: (메시지, 실제로 보낸 가속(m/s^2), 카메라 값을 그대로 보냈는지)"""
@@ -271,7 +277,13 @@ def create_pv5_acc_control(packer, CAN, cam, counter, enabled, accel_last, accel
   values = {k: v for k, v in cam.items() if k != "CHECKSUM"}
   values["COUNTER"] = counter % 256
   cam_val, cam_raw = float(cam.get("aReqValue", 0.0)), float(cam.get("aReqRaw", 0.0))
-  cam_brakes = cam_val < -0.05 or cam_raw < -0.05
+  cam_min = min(cam_val, cam_raw)
+  if not enabled:
+    cam_brakes = cam_val < -0.05 or cam_raw < -0.05
+  elif passing:
+    cam_brakes = cam_min < CAM_PASS_RELEASE
+  else:
+    cam_brakes = cam_min < CAM_PASS_BRAKE
   # 카메라가 정차 유지 중(순정은 RES를 눌러야 출발)이면 약한 정차 유지 제동은 따르지 않음 (오파가 출발할 수 있게).
   # 세게 서려는 건(긴급제동 등) 정차 중이어도 그대로 통과
   if cam.get("CRUISE_STANDSTILL", 0) == 1 and min(cam_val, cam_raw) > CAM_STRONG_BRAKE:
@@ -279,7 +291,8 @@ def create_pv5_acc_control(packer, CAN, cam, counter, enabled, accel_last, accel
   # 오파 롱컨이 꺼져 있을 땐 센 제동(긴급제동급)만 통과: 약한 순정 크루즈 감속까지 보내면 차가 크루즈 켜진 걸로 앎
   if cam_brakes and not enabled and min(cam_val, cam_raw) > CAM_STRONG_BRAKE:
     cam_brakes = False
-  if cam_brakes and (not enabled or min(cam_val, cam_raw) < min(a_val, a_raw) - 0.05):
+  margin = 0.0 if passing else CAM_PASS_MARGIN
+  if cam_brakes and (not enabled or cam_min < min(a_val, a_raw) - margin):
     return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values), min(cam_val, cam_raw), True
 
   values.update({

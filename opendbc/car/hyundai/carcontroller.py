@@ -357,7 +357,7 @@ class CarController(CarControllerBase):
         self.jp_acc_counter = (self.jp_acc_counter + 1) % 256
         msg, sent_accel, self.jp_cam_brake = hyundaicanfd.create_pv5_acc_control(
           self.packer, self.CAN, CS.cruise_info, self.jp_acc_counter, CC.enabled and CC.longActive, self.accel_last, accel,
-          stopping, CC.cruiseControl.override, set_speed_in_units, hud_control)
+          stopping, CC.cruiseControl.override, set_speed_in_units, hud_control, passing=self.jp_cam_brake)
         can_sends.append(msg)
         self.accel_last = sent_accel if CC.enabled and CC.longActive else 0.0
     elif self.CP.openpilotLongitudinalControl:

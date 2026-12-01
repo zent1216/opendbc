@@ -139,7 +139,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
         }
         safety.junpilot_ok_resume = false;
       } else {
-        // no OK button edge
+        // no pause/resume button edge
       }
     }
     safety.junpilot_main_prev = (pv5_btn == 8U);

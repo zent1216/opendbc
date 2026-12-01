@@ -127,6 +127,19 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
       }
       if (pv5_cruise_button == HYUNDAI_BTN_CANCEL) {
         safety.junpilot_long_allowed = false;
+        // OK 버튼: 순정 크루즈가 일시정지(4)일 때 누르면 순정이 다시 켜짐 → 뗄 때 오파도 다시 켬 (순정과 같게)
+        if (pv5_button_prev != HYUNDAI_BTN_CANCEL) {
+          safety.junpilot_ok_resume = (safety.junpilot_cam_mode == 4U);
+        }
+      } else if (pv5_button_prev == HYUNDAI_BTN_CANCEL) {
+        if (safety.junpilot_ok_resume && !safety.brake_pressed) {
+          safety.controls_allowed = true;
+          safety.junpilot_long_allowed = true;
+          safety.junpilot_lat_allowed = true;
+        }
+        safety.junpilot_ok_resume = false;
+      } else {
+        // no OK button edge
       }
     }
     safety.junpilot_main_prev = (pv5_btn == 8U);
@@ -182,6 +195,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     safety.junpilot_cam_accel_a = from_offset(GET_BYTES_LE(msg, 16, 2) & 0x7FFU, 1023);
     safety.junpilot_cam_accel_b = from_offset(GET_BYTES_LE(msg, 17, 2) >> 4, 1023);
     safety.junpilot_cam_accel_valid = true;
+    safety.junpilot_cam_mode = (msg->data[8] >> 4) & 0x7U;
   }
 
   // cruise state

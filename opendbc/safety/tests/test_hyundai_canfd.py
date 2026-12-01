@@ -527,6 +527,46 @@ class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
     self.assertTrue(self.safety.get_controls_allowed())
     self.assertTrue(self._tx(self._scc(0, -1.0, -1.0)))
 
+  def _cam_mode(self, mode):
+    self.safety.safety_rx_hook(self.packer.make_can_msg_safety("SCC_CONTROL", 2, {"ACCMode": mode, "MainMode_ACC": 1}))
+
+  def test_ok_button_resumes_only_from_pause(self):
+    # 순정이 일시정지(4)일 때 OK(4)를 누르고 떼면 순정처럼 다시 켜짐
+    self.safety.set_controls_allowed(False)
+    self._cam_mode(4)
+    self.safety.safety_rx_hook(self._btn(4))
+    self.assertFalse(self._tx(self._scc(0, -1.0, -1.0)))  # 누르고 있는 동안은 아직
+    self.safety.safety_rx_hook(self._btn(0))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self._tx(self._scc(0, -1.0, -1.0)))
+
+    # 켜져 있을 때(1) OK = 일시정지: 떼도 다시 켜지지 않음
+    self._cam_mode(1)
+    self._press(4)
+    self.assertFalse(self._tx(self._scc(0, 0.5, 0.5)))
+    for mode in (0, 1, 2, 3):
+      self.safety.init_tests()
+      self.safety.set_junpilot_lat_allowed(False)
+      self.safety.set_controls_allowed(False)
+      self._cam_mode(mode)
+      self._press(4)
+      self.assertFalse(self.safety.get_controls_allowed(), mode)
+      self.assertFalse(self._tx(self._scc(0, 0.5, 0.5)), mode)
+
+  def test_ok_button_resume_blocked_while_braking(self):
+    self.safety.set_controls_allowed(False)
+    self._cam_mode(4)
+    self.safety.safety_rx_hook(self._brake(1))
+    self._press(4)
+    self.assertFalse(self._tx(self._scc(0, 0.5, 0.5)))
+    # 누른 뒤 상태가 바뀌어도(떼기 전에 순정이 켜짐) 누를 때 기준으로 판단
+    self.safety.safety_rx_hook(self._brake(0))
+    self._cam_mode(4)
+    self.safety.safety_rx_hook(self._btn(4))
+    self._cam_mode(1)
+    self.safety.safety_rx_hook(self._btn(0))
+    self.assertTrue(self._tx(self._scc(0, 0.5, 0.5)))
+
   def test_brake_keeps_steering_after_set(self):
     # SET으로 켠 뒤 브레이크: 가감속은 막히고 조향은 계속 허용 (openpilot은 조향만 모드)
     self.safety.set_controls_allowed(False)

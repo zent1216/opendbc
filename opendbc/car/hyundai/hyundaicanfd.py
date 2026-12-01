@@ -137,15 +137,7 @@ def create_ccnc_display(packer, CAN, ccnc, lat_active, hud, left_blinker, right_
   # engaged: 오파 조향이 켜져 있음 (정차 중에는 잠시 핸들을 안 잡아도 켜진 상태). 아이콘·경고 숨김은 이걸로
   engaged = lat_active if engaged is None else engaged
   values["LFA_ICON"] = 2 if engaged else 0  # LFA(조향)를 끄면 아이콘도 끔 (카메라는 MDPS 상태를 보고 켜진 줄 앎)
-  if engaged:
-    # 순정 '핸들을 잡으세요'(핸즈오프)·주의 경고는 숨김: 오파 운전자 모니터링 카메라가 대신 감시함 (당근파일럿 방식)
-    if values["ALERTS_2"] in HANDS_OFF_ALERTS:
-      values["ALERTS_2"] = 0
-      values["DAW_ICON"] = 0
-    if values["ALERTS_1"] == 0:  # 다른 큰 경고가 없을 때만 경고음도 끔
-      values["SOUNDS_1"] = 0
-      values["SOUNDS_2"] = 0
-      values["SOUNDS_4"] = 0
+  # 순정 '핸들을 잡으세요'(정전식 핸들 터치 감시)·경고음은 그대로 둠: 운전자 감시는 순정에 맡기고 오파 쪽 경고를 줄임 (12/01 결정)
   if lat_active:
     values["LFA_ICON"] = 2
     values["CENTERLINE"] = 1

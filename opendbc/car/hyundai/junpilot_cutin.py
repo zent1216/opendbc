@@ -20,6 +20,12 @@ MIN_DIST, MAX_DIST = 2.0, 45.0
 MOVING_MIN = 3.0      # m/s, 서 있는 물체(주차 차, 가드레일) 제외
 CONFIRM_TIME = 0.2
 HOLD_TIME = 2.0
+# 우리가 깜빡이를 켜고 차선을 바꾸는 동안과 끈 뒤 잠깐은 판단하지 않음:
+# 우리가 옆으로 움직이면 옆 차로 물체가 우리 쪽으로 다가오는 것처럼 보임
+# (64번 주행 22:07:26 - 오른쪽 차로 2.3m 앞 15km/h 물체를 끼어들기로 보고 최대 제동)
+BLINKER_PAUSE = 2.5
+PASSING_NEAR = 10.0   # m, 이보다 가깝고
+PASSING_SPEED = 5.0   # m/s, 우리보다 이만큼 이상 느린 차는 우리가 지나치는 중 (앞으로 못 들어옴)
 
 
 STRADDLE_MIN, STRADDLE_MAX = 1.0, 1.7   # m, 차선을 문 차의 가까운 쪽 끝 위치
@@ -56,6 +62,8 @@ def candidate(t: dict, v_ego: float) -> tuple[float, float, float] | None:
   y = t["LAT_DIST"]
   v_lead = v_ego + t["REL_SPEED"]
   if not (MIN_DIST < d < max(MAX_DIST, v_ego * 2.5)) or v_lead < MOVING_MIN:
+    return None
+  if d < PASSING_NEAR and v_lead < v_ego - PASSING_SPEED:
     return None
   ay = abs(y)
   if not (LANE_EDGE - 0.1 < ay < SIDE_MAX) or abs(vy) > LAT_SPEED_MAX:
@@ -103,8 +111,19 @@ class CutInDetector:
     self.v = 0.0
     self.d = 0.0
     self.y = 0.0  # 가로 위치 (화면 표시용)
+    self.blinker_t = 0.0  # 깜빡이를 끈 뒤 남은 쉬는 시간
 
-  def update(self, tracks: list[dict], v_ego: float, dt: float, curvature: float = 0.0) -> tuple[float, float]:
+  def update(self, tracks: list[dict], v_ego: float, dt: float, curvature: float = 0.0,
+             blinker: bool = False) -> tuple[float, float]:
+    if blinker:
+      self.blinker_t = BLINKER_PAUSE
+    elif self.blinker_t > 0:
+      self.blinker_t = max(self.blinker_t - dt, 0.0)
+    if self.blinker_t > 0:
+      # 우리 차선 변경 중: 판단·유지 모두 멈춤 (트랙 기록도 버려서 끝난 뒤 옆걸음 계산이 튀지 않게)
+      self.prev.clear(); self.vy.clear()
+      self.seen_t = self.straddle_t = self.hold_t = 0.0
+      return 0.0, 0.0
     found = [c for t in tracks if (c := candidate(t, v_ego)) is not None]
     # 트랙별 가로 속도 (같은 물체로 보이면 이어서, 아니면 새로 시작)
     k = min(dt / VY_TAU, 1.0)

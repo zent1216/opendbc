@@ -73,6 +73,14 @@ TURN_YIELD_RELEASE_RATE = 30.  # deg/s, 그동안 핸들 각도를 이보다 빨
 TURN_YIELD_TORQUE = 55.        # 깜빡이를 켠 상태에서 이만큼만 돌려도 양보 (평소 250). 80→55: 더 살짝 돌려도 넘겨줌
 TURN_YIELD_GAIN = 8.           # 양보 중 조향 힘 (평소 234, 운전자 개입 85). 20→8: 넘겨준 뒤 잡는 느낌 줄임
 TURN_YIELD_GAIN_DOWN = 15.      # 프레임당, 약 0.15초 만에 내려감
+# 운전자 개입 따라가기 (속도 무관): 커브에서 운전자가 확실히 더/덜 돌리면 모델 각도로 버티지 않고 운전자 각도를 따라감
+# (63·64번 주행: 커브마다 운전자 토크 300~700이 수 초씩 이어짐 = 오파가 계속 버팀, 손을 놓으면 1초 만에 모델 각도로 확 당김)
+DRIVER_FOLLOW_TORQUE = 300.    # 걸러진 운전자 토크가 이보다 크고
+DRIVER_FOLLOW_TIME = 0.2       # s, 이만큼 이어지면 따라가기 시작
+DRIVER_FOLLOW_END_TORQUE = 150.
+DRIVER_FOLLOW_END_TIME = 0.3   # s, 이 토크 아래로 이만큼 있으면 끝 (그다음은 회전 양보처럼 천천히 다시 잡음)
+DRIVER_FOLLOW_HINT = 1.5       # deg, 따라가는 동안에도 모델 쪽으로 이만큼만 살짝 당김 (방향 알려 주기)
+DRIVER_RELEASE_TIME = 1.2      # s
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -108,6 +116,8 @@ class CarController(CarControllerBase):
     self.driver_tq_f = 0.0
     self.turn_yield = False
     self.turn_release = 0.0  # 양보 끝난 뒤 남은 천천히 잡기 시간
+    self.drv_follow = False
+    self.drv_follow_t = 0.0   # 시작/끝 판단용 누적 시간
     self.angle_hold = 0.0
     self.lfa_alt_counter = 0
     self.VM = VehicleModel(CP) if self.angle_control else None
@@ -174,6 +184,21 @@ class CarController(CarControllerBase):
       elif self.turn_release > 0:
         self.turn_release = max(self.turn_release - DT_CTRL, 0.0) if CC.latActive else 0.0
 
+      # 운전자 개입 따라가기 (모든 속도)
+      if not CC.latActive or self.turn_yield:
+        if self.drv_follow and CC.latActive:
+          self.turn_release = max(self.turn_release, DRIVER_RELEASE_TIME)
+        self.drv_follow, self.drv_follow_t = False, 0.0
+      elif not self.drv_follow:
+        self.drv_follow_t = self.drv_follow_t + DT_CTRL if tq > DRIVER_FOLLOW_TORQUE else 0.0
+        if self.drv_follow_t >= DRIVER_FOLLOW_TIME:
+          self.drv_follow, self.drv_follow_t = True, 0.0
+      else:
+        self.drv_follow_t = self.drv_follow_t + DT_CTRL if tq < DRIVER_FOLLOW_END_TORQUE else 0.0
+        if self.drv_follow_t >= DRIVER_FOLLOW_END_TIME:
+          self.drv_follow, self.drv_follow_t = False, 0.0
+          self.turn_release = max(self.turn_release, DRIVER_RELEASE_TIME)  # 손 놓은 뒤 모델 각도로 천천히
+
       # 모델은 20Hz라 목표 각도가 50ms마다 계단처럼 바뀜 → 100Hz로 부드럽게 이어줌.
       # (큰 잔떨림은 modeld가 지연을 보정하면서 곡률을 부드럽게 함)
       # 저속에서는 같은 곡률 잔떨림도 핸들 각도로는 크게 커져서 '두두둑' 하고 계속 미세 조정함 (실차 로그: 20km/h 아래에서
@@ -181,6 +206,11 @@ class CarController(CarControllerBase):
       v_kph = CS.out.vEgoRaw * 3.6
       if CC.latActive and not self.turn_yield:
         target = actuators.steeringAngleDeg
+        if self.drv_follow:
+          # 운전자가 돌린 각도를 기준으로, 모델 쪽으로는 살짝만
+          act = CS.out.steeringAngleDeg
+          target = act + float(np.clip(target - act, -DRIVER_FOLLOW_HINT, DRIVER_FOLLOW_HINT))
+          self.angle_hold = target
         db = float(np.interp(v_kph, LOW_SPEED_KPH, ANGLE_DEADBAND))
         if target > self.angle_hold + db:
           self.angle_hold = target - db
@@ -188,7 +218,8 @@ class CarController(CarControllerBase):
           self.angle_hold = target + db
         tau = float(np.interp(v_kph, FILTER_SPEED_KPH, ANGLE_FILTER_TAUS))
         if self.turn_release > 0:
-          tau = max(tau, TURN_YIELD_RELEASE_TAU)  # 회전 직후: 차선 쪽으로 천천히
+          # 회전·개입 직후: 차선 쪽으로 천천히. 빠를 때는 짧게 (오래 늦으면 커브 진입이 밀림)
+          tau = max(tau, float(np.interp(v_kph, [20., 60.], [TURN_YIELD_RELEASE_TAU, 0.25])))
         step = DT_CTRL / (tau + DT_CTRL) * (self.angle_hold - self.angle_target_f)
         if self.turn_release > 0:
           step = float(np.clip(step, -TURN_YIELD_RELEASE_RATE * DT_CTRL, TURN_YIELD_RELEASE_RATE * DT_CTRL))
@@ -208,7 +239,7 @@ class CarController(CarControllerBase):
         elif tq < ANGLE_OVERRIDE_TORQUE * 0.6:
           # 저속은 조향 힘을 낮춰 덜 딱딱하게 (사람처럼 느슨하게 잡음, 운전자가 끼어들기도 쉬움)
           max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
-          gain_up = TURN_YIELD_RELEASE_GAIN_UP if self.turn_release > 0 else self.params.ANGLE_TORQUE_GAIN_UP
+          gain_up = TURN_YIELD_RELEASE_GAIN_UP if (self.turn_release > 0 and v_kph < 40.) else self.params.ANGLE_TORQUE_GAIN_UP
           if self.angle_gain > max_gain:
             self.angle_gain = max(self.angle_gain - self.params.ANGLE_TORQUE_GAIN_UP, max_gain)
           else:

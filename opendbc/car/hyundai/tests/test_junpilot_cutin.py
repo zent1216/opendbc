@@ -30,3 +30,30 @@ def test_confirm_and_hold():
   for _ in range(10):
     out = det.update([], V, 0.1)
   assert out == (0.0, 0.0)
+
+
+def test_blinker_pause():
+  # 64번 주행 22:07:26: 우리가 오른쪽 깜빡이로 차선 변경 중, 옆 차로 물체가 다가오는 것처럼 보여 최대 제동
+  det = CutInDetector()
+  t = [trk(15, -2.5, 0.8, rel=-2.0)]
+  for _ in range(5):
+    assert det.update(t, V, 0.1, blinker=True) == (0.0, 0.0)
+  for _ in range(24):  # 끈 뒤 2.5초 동안도 쉼
+    assert det.update(t, V, 0.1) == (0.0, 0.0)
+  det.update(t, V, 0.1); det.update(t, V, 0.1)
+  assert det.update(t, V, 0.1)[0] > 0  # 그 뒤에는 다시 판단
+
+
+def test_blinker_drops_hold():
+  det = CutInDetector()
+  t = [trk(15, 2.5, -0.8, rel=-2.0)]
+  det.update(t, V, 0.1); det.update(t, V, 0.1)
+  assert det.update([], V, 0.1)[0] > 0
+  assert det.update([], V, 0.1, blinker=True) == (0.0, 0.0)  # 깜빡이를 켜면 유지 중이던 것도 버림
+
+
+def test_passing_slow_car():
+  # 바로 옆 앞쪽(10m 안) 훨씬 느린 차는 우리가 지나치는 중
+  assert candidate(trk(5, -2.5, 1.5, rel=-12.0), V) is None
+  assert candidate(trk(5, -2.5, 1.5, rel=-2.0), V) is not None
+  assert candidate(trk(20, -2.5, 0.8, rel=-12.0), V) is not None  # 멀면 그대로 판단

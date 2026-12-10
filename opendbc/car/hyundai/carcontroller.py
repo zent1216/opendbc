@@ -81,6 +81,16 @@ DRIVER_FOLLOW_END_TORQUE = 150.
 DRIVER_FOLLOW_END_TIME = 0.3   # s, 이 토크 아래로 이만큼 있으면 끝 (그다음은 회전 양보처럼 천천히 다시 잡음)
 DRIVER_FOLLOW_HINT = 1.5       # deg, 따라가는 동안에도 모델 쪽으로 이만큼만 살짝 당김 (방향 알려 주기)
 DRIVER_RELEASE_TIME = 1.2      # s
+# 급커브 양보: 핸들을 크게 꺾는 커브(목표나 실제 각도가 90도 넘게)에서는 깜빡이 없이도 살짝 돌리면 바로 넘겨줌.
+# PV5 조향 신호는 120도까지라 헤어핀은 오파 혼자 못 돌고, 사람이 거들면 오파가 버텨서 무거웠음 (12/11 사용자 보고)
+SHARP_YIELD_ANGLE = 90.        # deg
+SHARP_YIELD_SPEED = 50. / 3.6  # m/s, 이보다 느릴 때만
+# 핸들 풀림 막지 않기: 실제 핸들이 오파 명령보다 모델 목표 쪽으로 더 가 있으면(저절로·사람이 푸는 중) 붙잡지 않음.
+# 급커브를 나와 힘을 빼면 오파가 크게 꺾인 각도를 붙잡고 초당 30도로 천천히 풀어 위험했음 (12/11 사용자 보고)
+UNWIND_GAP = 3.                # deg, 이보다 더 앞서 있으면
+UNWIND_SPEED = 60. / 3.6       # m/s, 이보다 느릴 때만
+UNWIND_GAIN = 10.              # 그동안 조향 힘 (평소 150~234, 회전 양보 8): 명령이 따라올 때까지 거의 놓아 둠
+UNWIND_GAIN_DOWN = 15.         # 프레임당
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -119,6 +129,8 @@ class CarController(CarControllerBase):
     self.drv_follow = False
     self.drv_follow_t = 0.0   # 시작/끝 판단용 누적 시간
     self.angle_hold = 0.0
+    self.sharp_yield = False
+    self.unwind = False
     self.lfa_alt_counter = 0
     self.VM = VehicleModel(CP) if self.angle_control else None
 
@@ -172,12 +184,17 @@ class CarController(CarControllerBase):
       # (골목·주차장 진입처럼 크게 꺾을 때 오파가 버텨서 핸들이 무거운 문제). 깜빡이를 끄거나 손을 놓으면 서서히 돌려받음
       yield_speed = float(getattr(CC.cruiseControl, "junpilotTurnYieldSpeed", TURN_YIELD_SPEED))
       low_turn = CC.latActive and CS.out.vEgoRaw < yield_speed and (CS.out.leftBlinker or CS.out.rightBlinker)
+      sharp = (CC.latActive and CS.out.vEgoRaw < SHARP_YIELD_SPEED and
+               max(abs(actuators.steeringAngleDeg), abs(CS.out.steeringAngleDeg)) > SHARP_YIELD_ANGLE)
       was_yield = self.turn_yield
-      if low_turn and tq > TURN_YIELD_TORQUE:
+      if (low_turn or sharp) and tq > TURN_YIELD_TORQUE:
+        if not self.turn_yield:
+          self.sharp_yield = sharp and not low_turn
         self.turn_yield = True
       elif self.turn_yield:
         # 핸들을 풀면서 깜빡이가 자동으로 꺼져도, 운전자가 아직 핸들을 잡고 있으면 양보를 유지
-        if not CC.latActive or tq < 40. or CS.out.vEgoRaw > yield_speed + 10. / 3.6:
+        end_speed = (SHARP_YIELD_SPEED if self.sharp_yield else yield_speed) + 10. / 3.6
+        if not CC.latActive or tq < 40. or CS.out.vEgoRaw > end_speed:
           self.turn_yield = False
       if was_yield and not self.turn_yield:
         self.turn_release = TURN_YIELD_RELEASE_TIME
@@ -224,7 +241,19 @@ class CarController(CarControllerBase):
         if self.turn_release > 0:
           step = float(np.clip(step, -TURN_YIELD_RELEASE_RATE * DT_CTRL, TURN_YIELD_RELEASE_RATE * DT_CTRL))
         self.angle_target_f += step
+        # 핸들 풀림 막지 않기
+        act = CS.out.steeringAngleDeg
+        tgt = actuators.steeringAngleDeg
+        # 명령→모델 목표 방향으로 실제 핸들이 명령보다 앞서 있고, 목표를 많이 넘어서지 않았으면 (목표에 닿은 뒤
+        # 명령이 따라올 때까지도 포함: 명령은 초당 50도로만 움직여서, 그 사이 힘이 돌아오면 핸들을 다시 끌어당김)
+        d = 1.0 if tgt >= self.apply_angle_last else -1.0
+        self.unwind = (CS.out.vEgoRaw < UNWIND_SPEED and d * (act - self.apply_angle_last) > UNWIND_GAP and
+                       d * (tgt - act) > -UNWIND_GAP)
+        if self.unwind:
+          self.angle_target_f = act
+          self.angle_hold = act
       else:
+        self.unwind = False
         self.angle_target_f = CS.out.steeringAngleDeg  # 양보 중엔 운전자가 돌린 각도를 그대로 따라감 (버티지 않음)
         self.angle_hold = CS.out.steeringAngleDeg
       self.apply_angle_last = apply_steer_angle_limits_vm(self.angle_target_f, self.apply_angle_last, CS.out.vEgoRaw,
@@ -234,6 +263,8 @@ class CarController(CarControllerBase):
       if CC.latActive:
         if self.turn_yield:
           self.angle_gain = max(self.angle_gain - TURN_YIELD_GAIN_DOWN, TURN_YIELD_GAIN)
+        elif self.unwind:
+          self.angle_gain = max(self.angle_gain - UNWIND_GAIN_DOWN, min(UNWIND_GAIN, self.angle_gain))
         elif tq > ANGLE_OVERRIDE_TORQUE:
           self.angle_gain = max(self.angle_gain - self.params.ANGLE_TORQUE_GAIN_DOWN, self.params.ANGLE_TORQUE_GAIN_OVERRIDE)
         elif tq < ANGLE_OVERRIDE_TORQUE * 0.6:

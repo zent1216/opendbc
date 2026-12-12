@@ -108,6 +108,7 @@ class CarController(CarControllerBase):
     self.jp_gap = JunpilotGapSetter()
     self.jp_pv5 = CP.carFingerprint == CAR.KIA_PV5
     self.jp_resume_frame = -100
+    self.jp_hold_tries = 0
     self.jp_acc_counter = 0
     self.jp_cam_brake = False  # 롱컨: 카메라 제동을 그대로 보내는 중
     # 준파일럿 (PV5) 버튼 누르기: 원래 0x10B는 40ms마다 짝수 카운터로 옴. 그 사이에 홀수 카운터(원래+1)로
@@ -470,6 +471,21 @@ class CarController(CarControllerBase):
         if btn == Buttons.NONE:
           btn = speed_btn
         # 정차 후 앞차 출발: 순정 SCC가 멈춰 있으면 RES+를 대신 눌러줌 (0.3초 간격)
+        # PV5 롱컨은 cruiseState.standstill을 늘 False로 두므로, 카메라 '정차 유지'를 직접 보고 판단:
+        # 오파가 출발하려 하거나 이미 움직이는데 카메라가 아직 정차 유지면 RES로 풀어 줌 (계기판 메시지 제거).
+        # 정차 유지 중 RES는 설정속도를 바꾸지 않음. 한 번 정차에 최대 10번, 운전자가 버튼·페달을 쓰면 쉼
+        going = CC.enabled and (CS.out.vEgo > 0.5 or CC.actuators.longControlState == LongCtrlState.pid or
+                                CC.actuators.longControlState == LongCtrlState.starting)
+        if not CS.jp_cam_hold or not CC.enabled:
+          self.jp_hold_tries = 0
+        cam_hold_res = (CS.jp_cam_hold and going and self.jp_hold_tries < 10 and driver_btn == Buttons.NONE and
+                        not (CS.out.gasPressed or CS.out.brakePressed))
+        if cam_hold_res and self.frame - self.jp_resume_frame >= 50:
+          btn = Buttons.RES_ACCEL
+          self.jp_resume_frame = self.frame
+          self.jp_hold_tries += 1
+        elif cam_hold_res:
+          btn = Buttons.NONE  # 정차 유지를 푸는 동안 설정속도 맞추기 버튼은 쉼
         if CC.cruiseControl.resume and CS.out.cruiseState.standstill:
           btn = Buttons.NONE
           if self.frame - self.jp_resume_frame >= 30:

@@ -39,6 +39,7 @@ class CarState(CarStateBase):
     self.main_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
     self.lda_button = 0
     self.pv5_btn_msg = None  # 준파일럿: PV5 0x10B 마지막 값 (버튼 대신 누르기용)
+    self.jp_cam_hold = False  # 준파일럿: PV5 순정 크루즈 정차 유지 중
     self.lfa_alt = None  # 준파일럿: 카메라의 각도 조향 요청(LFA_ALT 0xCB) 마지막 값
     self.mdps_frames: list[dict] = []
     self.ccnc_frames: list[dict] = []  # 준파일럿: 계기판 표시(0x161) 프레임들
@@ -300,6 +301,10 @@ class CarState(CarStateBase):
         ret.cruiseState.speed = cam_set * speed_factor if (main_on and 0 < cam_set < 255) else 0.0
         # ACCMode 1 작동, 2 가속페달 오버라이드, 3 정차 유지 / 0 꺼짐, 4 일시정지(브레이크·취소)
         ret.junpilotCamCruise = main_on and int(cp_cam.vl["SCC_CONTROL"]["ACCMode"]) in (1, 2, 3)
+        # 순정(카메라)이 '정차 유지' 중 = 계기판 '전방 차량 출발 시 스위치 또는 페달을 조작하십시오'.
+        # 오파가 출발해도 RES를 받기 전까지 이 상태로 남아 메시지가 안 사라짐 → carcontroller가 RES를 대신 눌러 풀어 줌
+        self.jp_cam_hold = main_on and (int(cp_cam.vl["SCC_CONTROL"]["ACCMode"]) == 3 or
+                                        int(cp_cam.vl["SCC_CONTROL"]["CRUISE_STANDSTILL"]) == 1)
     else:
       cp_cruise_info = cp_cam if self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else cp
       ret.cruiseState.enabled = cp_cruise_info.vl["SCC_CONTROL"]["ACCMode"] in (1, 2)

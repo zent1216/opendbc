@@ -1,4 +1,5 @@
 import numpy as np
+from dataclasses import replace
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, make_tester_present_msg, structs
 from opendbc.car.lateral import apply_driver_steer_torque_limits, apply_steer_angle_limits_vm, common_fault_avoidance
@@ -91,6 +92,16 @@ UNWIND_GAP = 3.                # deg, 이보다 더 앞서 있으면
 UNWIND_SPEED = 60. / 3.6       # m/s, 이보다 느릴 때만
 UNWIND_GAIN = 10.              # 그동안 조향 힘 (평소 150~234, 회전 양보 8): 명령이 따라올 때까지 거의 놓아 둠
 UNWIND_GAIN_DOWN = 15.         # 프레임당
+# 같이 돌리기 (12/13 사용자 요청·로그): 오파가 돌리려는 쪽으로 운전자가 거들면 힘을 빼지 않고 함께 돌림.
+# 예전엔 거들기만 해도 '운전자가 잡았다'로 보고 힘을 85(급커브는 8)까지 빼서 핸들을 통째로 넘겼음.
+# 운전자가 오파보다 더 돌리거나 반대로 돌릴 때만 지금처럼 넘겨줌.
+ASSIST_ERR = 2.0               # deg, 목표가 실제 핸들보다 이만큼 더 앞서 있고 운전자 토크가 그쪽이면 '거드는 중'
+ASSIST_HOLD = 0.2              # s, 잠깐 조건이 끊겨도 이만큼은 거드는 중으로 봄 (깜빡임 방지)
+# 저속 핸들 돌리는 속도 상한 (deg/프레임, 100Hz). 예전엔 모든 속도에서 0.5(초당 50도)라 급커브에서
+# 목표를 못 따라감 (09:03:13: 목표 -126도, 실제 -83도). 판다는 차량 모델 기준 횡가속도 변화 한계로 따로 막음
+# (20km/h에서 초당 약 470도까지 허용) → 판다 코드는 그대로.
+ANGLE_RATE_KPH = [0., 15., 30., 50.]
+ANGLE_RATE_BY_SPEED = [1.2, 1.2, 0.9, 0.5]
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -132,6 +143,7 @@ class CarController(CarControllerBase):
     self.angle_hold = 0.0
     self.sharp_yield = False
     self.unwind = False
+    self.assist_t = 0.0  # 같이 돌리기: 남은 유지 시간
     self.lfa_alt_counter = 0
     self.VM = VehicleModel(CP) if self.angle_control else None
 
@@ -181,6 +193,14 @@ class CarController(CarControllerBase):
         self.driver_tq_f = 0.0
       tq = abs(self.driver_tq_f)
 
+      # 같이 돌리기: 목표가 실제 핸들보다 앞서 있고 운전자도 그쪽으로 돌리는 중이면 양보하지 않고 힘도 유지
+      err = actuators.steeringAngleDeg - CS.out.steeringAngleDeg
+      if CC.latActive and abs(err) > ASSIST_ERR and err * self.driver_tq_f > 0:
+        self.assist_t = ASSIST_HOLD
+      else:
+        self.assist_t = max(self.assist_t - DT_CTRL, 0.0) if CC.latActive else 0.0
+      assisting = self.assist_t > 0.0
+
       # 저속 회전 양보: 30km/h 아래에서 깜빡이를 켜고 핸들을 돌리면 운전자에게 핸들을 거의 다 넘김
       # (골목·주차장 진입처럼 크게 꺾을 때 오파가 버텨서 핸들이 무거운 문제). 깜빡이를 끄거나 손을 놓으면 서서히 돌려받음
       yield_speed = float(getattr(CC.cruiseControl, "junpilotTurnYieldSpeed", TURN_YIELD_SPEED))
@@ -188,7 +208,7 @@ class CarController(CarControllerBase):
       sharp = (CC.latActive and CS.out.vEgoRaw < SHARP_YIELD_SPEED and
                max(abs(actuators.steeringAngleDeg), abs(CS.out.steeringAngleDeg)) > SHARP_YIELD_ANGLE)
       was_yield = self.turn_yield
-      if (low_turn or sharp) and tq > TURN_YIELD_TORQUE:
+      if (low_turn or sharp) and tq > TURN_YIELD_TORQUE and not assisting:
         if not self.turn_yield:
           self.sharp_yield = sharp and not low_turn
         self.turn_yield = True
@@ -208,7 +228,7 @@ class CarController(CarControllerBase):
           self.turn_release = max(self.turn_release, DRIVER_RELEASE_TIME)
         self.drv_follow, self.drv_follow_t = False, 0.0
       elif not self.drv_follow:
-        self.drv_follow_t = self.drv_follow_t + DT_CTRL if tq > DRIVER_FOLLOW_TORQUE else 0.0
+        self.drv_follow_t = self.drv_follow_t + DT_CTRL if (tq > DRIVER_FOLLOW_TORQUE and not assisting) else 0.0
         if self.drv_follow_t >= DRIVER_FOLLOW_TIME:
           self.drv_follow, self.drv_follow_t = True, 0.0
       else:
@@ -257,6 +277,9 @@ class CarController(CarControllerBase):
         self.unwind = False
         self.angle_target_f = CS.out.steeringAngleDeg  # 양보 중엔 운전자가 돌린 각도를 그대로 따라감 (버티지 않음)
         self.angle_hold = CS.out.steeringAngleDeg
+      rate = float(np.interp(v_kph, ANGLE_RATE_KPH, ANGLE_RATE_BY_SPEED))
+      if self.params.ANGLE_LIMITS.MAX_ANGLE_RATE != rate:
+        self.params.ANGLE_LIMITS = replace(CarControllerParams.ANGLE_LIMITS, MAX_ANGLE_RATE=rate)
       self.apply_angle_last = apply_steer_angle_limits_vm(self.angle_target_f, self.apply_angle_last, CS.out.vEgoRaw,
                                                           CS.out.steeringAngleDeg, CC.latActive, self.params, self.VM)
       # 조향 힘(토크 비율): 당근파일럿처럼 운전자가 확실히 돌리면 천천히 낮추고, 손을 놓으면 서서히 회복.
@@ -266,6 +289,10 @@ class CarController(CarControllerBase):
           self.angle_gain = max(self.angle_gain - TURN_YIELD_GAIN_DOWN, TURN_YIELD_GAIN)
         elif self.unwind:
           self.angle_gain = max(self.angle_gain - UNWIND_GAIN_DOWN, min(UNWIND_GAIN, self.angle_gain))
+        elif assisting:
+          # 같이 돌리는 중: 힘을 빼지 않음 (빠져 있었으면 평소처럼 회복)
+          max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
+          self.angle_gain = min(self.angle_gain + self.params.ANGLE_TORQUE_GAIN_UP, max_gain)
         elif tq > ANGLE_OVERRIDE_TORQUE:
           self.angle_gain = max(self.angle_gain - self.params.ANGLE_TORQUE_GAIN_DOWN, self.params.ANGLE_TORQUE_GAIN_OVERRIDE)
         elif tq < ANGLE_OVERRIDE_TORQUE * 0.6:

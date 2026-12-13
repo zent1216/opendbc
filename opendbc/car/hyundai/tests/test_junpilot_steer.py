@@ -65,3 +65,46 @@ def test_normal_and_highway_curves_unchanged():
       w += (a - w) * 0.1
       flags += y + u
     assert flags == 0 and g > 150
+
+
+def test_driver_helping_keeps_force():
+  """12/13: 오파가 돌리려는 쪽으로 운전자가 거들면 넘기지 않고 같이 돌림."""
+  for kph in (15., 25., 40.):
+    sim = Sim()
+    for _ in range(300):
+      sim.step(0, 0, 0, kph)
+    w, min_gain, yielded = 0., 999., False
+    for i in range(300):
+      tgt = min(i * 1.0, 170.)  # 급커브: 목표가 빠르게 커지고 신호 한계(120도)도 넘음
+      a, g, y, _ = sim.step(tgt, w, 450, kph)  # 운전자도 같은 쪽으로 세게 돌림
+      w += (a - w) * 0.15
+      if i > 30:
+        min_gain, yielded = min(min_gain, g), yielded or y
+    assert not yielded and not sim.cc.drv_follow and min_gain > 140, (kph, min_gain)
+
+
+def test_driver_opposing_still_yields():
+  sim = Sim()
+  for _ in range(300):
+    sim.step(0, 0, 0)
+  w = 0.
+  for _ in range(150):
+    a, g, _, _ = sim.step(40., w, 0)
+    w += (a - w) * 0.15
+  for _ in range(100):
+    a, g, _, _ = sim.step(40., w, -450)  # 반대로 돌림
+  assert sim.cc.drv_follow and g < 100
+
+
+def test_low_speed_turns_faster_highway_unchanged():
+  for kph, lo, hi in ((10., 1.1, 1.21), (80., 0.0, 0.51)):
+    sim = Sim()
+    for _ in range(200):
+      sim.step(0, 0, 0, kph)
+    prev = sim.step(0, 0, 0, kph)[0]
+    steps = []
+    for _ in range(20):
+      a = sim.step(90., prev, 0, kph)[0]
+      steps.append(a - prev)
+      prev = a
+    assert lo <= max(steps) <= hi, (kph, max(steps))

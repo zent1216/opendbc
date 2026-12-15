@@ -119,6 +119,7 @@ class JunpilotButtonFollower:
 GAP_BUTTON = 3
 GAP_INTERVAL = 0.6       # 차간거리 버튼 누름 간격(초)
 GAP_MAX_PRESSES = 6      # 크루즈를 한 번 켤 때 최대 누름 수 (단계는 4개라 한 바퀴 반이면 충분)
+GAP_DRIVER_HOLDOFF = 1.0 # 롱컨: 운전자가 차간거리 버튼을 만진 뒤 쉬는 시간(초)
 
 
 class JunpilotGapSetter:
@@ -137,8 +138,13 @@ class JunpilotGapSetter:
     self.prev_enabled = False
     self.prev_want = 0
 
-  def update(self, want_gap: int, cur_gap: int, cruise_enabled: bool, driver_gap_pressed: bool) -> bool:
-    """매 제어 주기 호출. 이번 주기에 차간거리 버튼을 보내야 하면 True."""
+  def update(self, want_gap: int, cur_gap: int, cruise_enabled: bool, driver_gap_pressed: bool,
+             op_long: bool = False) -> bool:
+    """매 제어 주기 호출. 이번 주기에 차간거리 버튼을 보내야 하면 True.
+
+    op_long: 오파 롱컨. 원하는 단계(오파 단계)에 운전자 누름이 이미 들어가 있으므로, 운전자가 누르면 멈추지 않고
+    누르는 동안과 뗀 뒤 GAP_DRIVER_HOLDOFF초만 쉬었다가 다시 맞춘다 (버튼 신호가 겹치지 않게).
+    """
     self.t += DT_CTRL
     if cruise_enabled and not self.prev_enabled:
       self.presses = 0
@@ -150,7 +156,11 @@ class JunpilotGapSetter:
       self.prev_want = want_gap
       self.driver_touched = False
     if driver_gap_pressed:
-      self.driver_touched = True
+      if op_long:
+        self.next_press_t = max(self.next_press_t, self.t + GAP_DRIVER_HOLDOFF)
+        self.presses = 0
+      else:
+        self.driver_touched = True
 
     if not cruise_enabled or self.driver_touched or not (1 <= want_gap <= 4) or not (1 <= cur_gap <= 4):
       return False

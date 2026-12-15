@@ -481,6 +481,23 @@ class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
   def _brake(self, pressed):
     return self.packer.make_can_msg_safety("TCS", 0, {"DriverBraking": pressed})
 
+  def test_gap_button_only(self):
+    def btn_tx(btn, lfa=False):
+      dat = bytearray(16)
+      dat[10] = (btn & 0xF) | (0x80 if lfa else 0)
+      return self._tx(libsafety_py.make_CANPacket(0x10b, 2, bytes(dat)))
+
+    for allowed in (False, True):
+      self.safety.set_controls_allowed(allowed)
+      for btn in range(16):
+        self.assertEqual(allowed and btn == 3, btn_tx(btn), (allowed, btn))
+        self.assertFalse(btn_tx(btn, lfa=True))
+    # not to the car side
+    self.safety.set_controls_allowed(True)
+    dat = bytearray(16)
+    dat[10] = 3
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x10b, 0, bytes(dat))))
+
   def test_tx_msgs_and_relay(self):
     # camera's SCC_CONTROL is blocked from the car, ADRV_0x160 (AEB settings) is not
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1a0))

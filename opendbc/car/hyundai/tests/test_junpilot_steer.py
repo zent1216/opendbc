@@ -108,3 +108,51 @@ def test_low_speed_turns_faster_highway_unchanged():
       steps.append(a - prev)
       prev = a
     assert lo <= max(steps) <= hi, (kph, max(steps))
+
+
+def test_driver_helping_when_command_keeps_up_keeps_force_moderate_torque():
+  # 명령각이 핸들을 따라가고 있으면(뒤처지지 않으면) 토크가 커도 같이 돌림 (12/13 동작 유지)
+  sim = Sim()
+  for _ in range(300):
+    sim.step(0, 0, 0, 25.)
+  w, gains = 0., []
+  for i in range(200):                       # 목표(60도)에 닿기 전까지 = 아직 오파가 더 돌리려는 동안
+    a, g, y, _ = sim.step(min(i * 0.3, 60.), w, 700, 25.)
+    w += (a - w) * 0.15
+    if i > 50:
+      gains.append(g)
+  assert min(gains) > 140
+
+
+def _replay_left_turn_1215():
+  import json
+  import os
+  d = json.load(open(os.path.join(os.path.dirname(__file__), "pv5_left_turn_1215.json")))
+  CP = CarInterface.get_non_essential_params(CAR.KIA_PV5)
+  c = CarController(DBC[CP.carFingerprint], CP)
+  res = []
+  for tgt, lat, en, ccl, ccr, wheel, tq, v, lb, rb, gas, brake in d["rows"]:
+    CC = structs.CarControl()
+    CC.latActive, CC.enabled, CC.leftBlinker, CC.rightBlinker = bool(lat), bool(en), bool(ccl), bool(ccr)
+    CC.actuators.steeringAngleDeg = tgt
+    out = structs.CarState()
+    out.steeringAngleDeg, out.steeringTorque, out.vEgoRaw, out.vEgo = wheel, tq, v, v
+    out.leftBlinker, out.rightBlinker, out.gasPressed, out.brakePressed = bool(lb), bool(rb), bool(gas), bool(brake)
+    try:
+      c.update(CC, NS(out=out, lfa_alt=None), 0)
+    except Exception:
+      pass
+    res.append((wheel, tq, c.apply_angle_last, c.angle_gain))
+  return res
+
+
+def test_real_log_left_turn_1215_not_held():
+  """실제 로그 재생: 운전자가 왼쪽으로 세게(300 넘게) 돌리는데 명령각이 핸들보다 1.5도 넘게 뒤처진 채로
+  힘이 세게(120 넘게) 남아 있는 순간이 0.3초 넘게 이어지면 안 됨 (= 핸들을 뒤로 붙잡음)."""
+  res = _replay_left_turn_1215()
+  run, worst = 0, 0
+  for wheel, tq, cmd, gain in res:
+    held = tq > 300 and wheel - cmd > 1.5 and gain > 120
+    run = run + 1 if held else 0
+    worst = max(worst, run)
+  assert worst <= 30, worst

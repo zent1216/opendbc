@@ -284,12 +284,16 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
 
   // junpilot (PV5): CRUISE_BUTTONS_ALT2 to the camera. Only RES+/SET-/GAP, never LFA or cruise on/off,
   // and only while stock cruise is engaged and controls are allowed.
+  // With openpilot longitudinal only GAP (following distance) is allowed, to keep the camera's distance setting
+  // in step with openpilot's (it never changes speed or acceleration).
   if (msg->addr == 0x10bU) {
     const uint8_t button = msg->data[10] & 0xFU;
     const bool lfa = GET_BIT(msg, 87U);
     const bool button_ok = (button == HYUNDAI_BTN_RESUME) || (button == HYUNDAI_BTN_SET) || (button == 3U);
-    const bool allowed = safety_setup.hyundai_canfd_junpilot_pv5 && button_ok && !lfa &&
-                         safety.controls_allowed && safety.cruise_engaged_prev;
+    const bool stock_ok = button_ok && safety.cruise_engaged_prev;
+    const bool long_ok = button == 3U;
+    const bool allowed = safety_setup.hyundai_canfd_junpilot_pv5 && !lfa && safety.controls_allowed &&
+                         (safety_setup.hyundai_longitudinal ? long_ok : stock_ok);
     if (!allowed) {
       tx = false;
     }
@@ -439,6 +443,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         {0xCB, 0, 24, .check_relay = true},   // LFA_ALT, angle steering
         {0xEA, 2, 24, .check_relay = true},   // MDPS status to the camera
         {0x161, 0, 32, .check_relay = true},  // CCNC cluster display
+        {0x10B, 2, 16, .check_relay = false}, // GAP button to the camera only, see tx hook
       };
       static const RxCheck hyundai_canfd_pv5_long_rx_checks[] = {
         HYUNDAI_CANFD_PV5_RX_CHECKS(0)

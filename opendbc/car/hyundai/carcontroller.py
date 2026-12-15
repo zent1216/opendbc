@@ -97,6 +97,10 @@ UNWIND_GAIN_DOWN = 15.         # 프레임당
 # 운전자가 오파보다 더 돌리거나 반대로 돌릴 때만 지금처럼 넘겨줌.
 ASSIST_ERR = 2.0               # deg, 목표가 실제 핸들보다 이만큼 더 앞서 있고 운전자 토크가 그쪽이면 '거드는 중'
 ASSIST_HOLD = 0.2              # s, 잠깐 조건이 끊겨도 이만큼은 거드는 중으로 봄 (깜빡임 방지)
+# 12/15 20:41 교차로 좌회전(41→28km/h, 0→160도): 운전자 토크 450~1000이 2초 이어지는데도 '거드는 중'으로 보고 힘을 유지해,
+# 초당 25도 정도로만 따라가는 명령각에 핸들이 붙잡혀 무거웠음. 운전자가 이보다 세게 돌리면 오파보다 빨리 돌리고 싶은 것 →
+# 거들기가 아니라 운전자 따라가기로 넘김
+ASSIST_MAX_TORQUE = 350.
 # 저속 핸들 돌리는 속도 상한 (deg/프레임, 100Hz). 예전엔 모든 속도에서 0.5(초당 50도)라 급커브에서
 # 목표를 못 따라감 (09:03:13: 목표 -126도, 실제 -83도). 판다는 차량 모델 기준 횡가속도 변화 한계로 따로 막음
 # (20km/h에서 초당 약 470도까지 허용) → 판다 코드는 그대로.
@@ -195,7 +199,7 @@ class CarController(CarControllerBase):
 
       # 같이 돌리기: 목표가 실제 핸들보다 앞서 있고 운전자도 그쪽으로 돌리는 중이면 양보하지 않고 힘도 유지
       err = actuators.steeringAngleDeg - CS.out.steeringAngleDeg
-      if CC.latActive and abs(err) > ASSIST_ERR and err * self.driver_tq_f > 0:
+      if CC.latActive and abs(err) > ASSIST_ERR and err * self.driver_tq_f > 0 and tq < ASSIST_MAX_TORQUE:
         self.assist_t = ASSIST_HOLD
       else:
         self.assist_t = max(self.assist_t - DT_CTRL, 0.0) if CC.latActive else 0.0

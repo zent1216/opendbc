@@ -35,6 +35,10 @@
 #include "opendbc/safety/modes/byd.h"
 #include "opendbc/safety/modes/hyundai_canfd.h"
 
+static bool GET_BIT(const CANPacket_t *msg, uint32_t b) {
+  return ((msg->data[b / 8U] >> (b % 8U)) & 0x1U) != 0U;
+}
+
 static uint32_t GET_BYTES_LE(const CANPacket_t *msg, int start, int len) {
   uint32_t ret = 0U;
   for (int i = 0; i < len; i++) {
@@ -177,7 +181,7 @@ static bool rx_msg_safety_check(const CANPacket_t *msg,
   }
   bool valid = is_msg_valid(index);
   if (!valid) {
-    safety.controls_allowed = false;
+    exit_controls();
     safety.junpilot_lat_allowed = false;
     safety.junpilot_long_allowed = false;
   }
@@ -185,8 +189,6 @@ static bool rx_msg_safety_check(const CANPacket_t *msg,
 }
 
 static bool rx_hook_copy(const CANPacket_t *msg) {
-  bool controls_allowed_prev = safety.controls_allowed;
-
   bool valid = rx_msg_safety_check(msg, &safety_setup.current_safety_config, safety_setup.current_hooks);
   bool whitelisted = get_addr_check_index(msg, safety_setup.current_safety_config.rx_checks, safety_setup.current_safety_config.rx_checks_len) != -1;
   if (valid && whitelisted) {
@@ -199,7 +201,7 @@ static bool rx_hook_copy(const CANPacket_t *msg) {
   // junpilot: lateral-only mode (PV5 LFA button) keeps controls allowed through brake presses and cruise cancel.
   // It is only set by the PV5 safety mode, and is cleared together with controls_allowed on invalid rx and heartbeat timeout.
   if (safety.junpilot_lat_allowed && valid) {
-    safety.controls_allowed = true;
+    junpilot_hold_controls();
   }
 
   // the relay malfunction hook runs on all incoming rx messages.
@@ -211,11 +213,6 @@ static bool rx_hook_copy(const CANPacket_t *msg) {
     if (m->check_relay) {
       stock_ecu_check((m->addr == addr) && (m->bus == msg->bus));
     }
-  }
-
-  // reset mismatches on rising edge of controls_allowed to avoid rare race condition
-  if (safety.controls_allowed && !controls_allowed_prev) {
-    safety.heartbeat_engaged_mismatches = 0;
   }
 
   return valid;
@@ -294,7 +291,7 @@ static void tick_copy(void) {
     status->lagging = elapsed_time > 1000000U;
     if (status->lagging || !is_msg_valid(i)) {
       rx_checks_invalid = true;
-      safety.controls_allowed = false;
+      exit_controls();
       safety.junpilot_lat_allowed = false;
       safety.junpilot_long_allowed = false;
     }
@@ -308,7 +305,7 @@ static void heartbeat_check_copy(void) {
   if ((safety.controls_allowed || safety.junpilot_lat_allowed) && !safety.heartbeat_engaged) {
     safety.heartbeat_engaged_mismatches += 1U;
     if (safety.heartbeat_engaged_mismatches >= 3U) {
-      safety.controls_allowed = false;
+      exit_controls();
       safety.junpilot_lat_allowed = false;
       safety.junpilot_long_allowed = false;
     }
@@ -324,7 +321,7 @@ static void relay_malfunction_set(void) {
 // exit controls on rising edge of a press, or on any press when while_held
 static void disengage_on_press(bool pressed, bool *pressed_prev, bool while_held) {
   if (pressed && (!*pressed_prev || while_held)) {
-    safety.controls_allowed = false;
+    exit_controls();
   }
   *pressed_prev = pressed;
 }
@@ -522,13 +519,30 @@ static int ROUND(float val) {
   return (int)rounded;
 }
 
+// the only writers of controls_allowed (see test_globals.py)
+// every engagement resets the heartbeat mismatches, even if controls are already allowed from one openpilot refused
+static void enter_controls(void) {
+  safety.controls_allowed = true;
+  safety.heartbeat_engaged_mismatches = 0U;
+}
+
+static void exit_controls(void) {
+  safety.controls_allowed = false;
+}
+
+// junpilot (PV5) lateral-only mode: keep controls allowed on every valid rx message WITHOUT resetting the heartbeat
+// mismatches, so the heartbeat check still clears junpilot_lat_allowed when openpilot is not engaged
+static void junpilot_hold_controls(void) {
+  safety.controls_allowed = true;
+}
+
 static void pcm_cruise_check(bool cruise_engaged) {
   // Enter controls on rising edge of stock ACC, exit controls if stock ACC disengages
   if (!cruise_engaged) {
-    safety.controls_allowed = false;
+    exit_controls();
   }
   if (cruise_engaged && !safety.cruise_engaged_prev) {
-    safety.controls_allowed = true;
+    enter_controls();
   }
   safety.cruise_engaged_prev = cruise_engaged;
 }
@@ -538,9 +552,9 @@ static void speed_mismatch_check(const float speed_2) {
   // For safety modes that use speed to adjust torque or angle limits
   // compared in vehicle_speed's integer units, so the limit is exact
   const int MAX_SPEED_DELTA = 2 * (int)VEHICLE_SPEED_FACTOR;  // 2 m/s
-  bool is_invalid_speed = safety_abs_int(ROUND(speed_2 * VEHICLE_SPEED_FACTOR) - safety.vehicle_speed.values[0]) > MAX_SPEED_DELTA;
-  if (is_invalid_speed) {
-    safety.controls_allowed = false;
+  const int speed_delta = ROUND(speed_2 * VEHICLE_SPEED_FACTOR) - safety.vehicle_speed.values[0];
+  if (safety_max_limit_check(speed_delta, MAX_SPEED_DELTA, -MAX_SPEED_DELTA)) {
+    exit_controls();
   }
 }
 

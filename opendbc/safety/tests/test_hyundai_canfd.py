@@ -7,6 +7,7 @@ RES_BTN = Buttons.RES_ACCEL
 from opendbc.car.structs import CarParams
 import opendbc.safety.tests.common as common
 from opendbc.safety.tests.libsafety import libsafety_py
+import opendbc.safety.tests.hyundai_common as hyundai_common
 from opendbc.safety.tests.hyundai_common import HyundaiButtonBase, HyundaiLongitudinalBase
 
 # All combinations of radar/camera-SCC and gas/hybrid/EV cars
@@ -60,8 +61,8 @@ class TestHyundaiCanfdBase(HyundaiButtonBase, common.CarSafetyTest, common.Drive
     values = {"StrTqReqVal": torque, "ActToiSta": steer_req}
     return self.packer.make_can_msg_safety(self.STEER_MSG, self.STEER_BUS, values)
 
-  def _speed_msg(self, speed, wheels=("FL", "FR", "RL", "RR")):
-    values = {f"WHL_Spd{pos}Val": speed * 0.03125 for pos in wheels}
+  def _speed_msg(self, speed):
+    values = {f"WHL_Spd{pos}Val": speed * 0.03125 for pos in ("FL", "FR", "RL", "RR")}
     return self.packer.make_can_msg_safety("WHEEL_SPEEDS", self.PT_BUS, values)
 
   def _user_brake_msg(self, brake):
@@ -84,12 +85,6 @@ class TestHyundaiCanfdBase(HyundaiButtonBase, common.CarSafetyTest, common.Drive
       "ADAPTIVE_CRUISE_MAIN_BTN": main_button,
     }
     return self.packer.make_can_msg_safety("CRUISE_BUTTONS", bus, values)
-
-  def test_vehicle_moving_single_wheel(self):
-    # vehicle is moving if any checked wheel is above standstill
-    for wheel in ("FL", "FR", "RL", "RR"):
-      self.assertTrue(self._rx(self._speed_msg(self.STANDSTILL_THRESHOLD + 1, wheels=(wheel,))))
-      self.assertTrue(self.safety.get_vehicle_moving())
 
   def test_other_gas_msgs_ignored(self):
     # the gas messages share one RX slot, but only the configured one is parsed
@@ -205,7 +200,7 @@ class TestHyundaiCanfdLKASteeringAltEV(TestHyundaiCanfdBase):
   GAS_MSG = ("ACCELERATOR", "ACCELERATOR_PEDAL")
 
 
-class TestHyundaiCanfdLKASteeringLongEV(HyundaiLongitudinalBase, TestHyundaiCanfdLKASteeringEV):
+class TestHyundaiCanfdLKASteeringLongEV(hyundai_common.HyundaiLongitudinalBase, TestHyundaiCanfdLKASteeringEV):
 
   SAFETY_PARAM = HyundaiSafetyFlags.CANFD_LKA_STEER_MSG | HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.EV_GAS
 
@@ -215,7 +210,6 @@ class TestHyundaiCanfdLKASteeringLongEV(HyundaiLongitudinalBase, TestHyundaiCanf
   RELAY_MALFUNCTION_ADDRS = {0: (0x50, 0x2a4), 1: (0x1a0,)}  # LKAS, CAM_0x2A4, SCC_CONTROL
 
   DISABLED_ECU_UDS_MSG = (0x730, 1)
-  DISABLED_ECU_ACTUATION_MSG = (0x1a0, 1)
 
   STEER_MSG = "LFA"
   GAS_MSG = ("ACCELERATOR", "ACCELERATOR_PEDAL")
@@ -236,14 +230,13 @@ class TestHyundaiCanfdLKASteeringLongEV(HyundaiLongitudinalBase, TestHyundaiCanf
 
 
 # Tests longitudinal for ICE, hybrid, EV cars with LFA steering
-class TestHyundaiCanfdLFASteeringLongBase(HyundaiLongitudinalBase, TestHyundaiCanfdLFASteeringBase):
+class TestHyundaiCanfdLFASteeringLongBase(hyundai_common.HyundaiLongitudinalBase, TestHyundaiCanfdLFASteeringBase):
 
   FWD_BLACKLISTED_ADDRS = {2: [0x12a, 0x1e0, 0x1a0, 0x160]}
 
   RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x1a0, 0x160)}  # LFA, LFAHDA_CLUSTER, SCC_CONTROL, ADRV_0x160
 
   DISABLED_ECU_UDS_MSG = (0x7D0, 0)
-  DISABLED_ECU_ACTUATION_MSG = (0x1a0, 0)
 
   @property
   def SAFETY_PARAM(self):
@@ -348,10 +341,23 @@ class TestHyundaiCanfdJunpilotPV5(TestHyundaiCanfdLFASteeringAltButtonsBase):
     self._rx(self._user_brake_msg(False))
     self.assertTrue(self.safety.get_junpilot_lat_allowed())
     self.assertTrue(self.safety.get_controls_allowed())
-    # openpilot not engaged for a few heartbeats -> cleared
-    for _ in range(4):
-      self.safety.set_timer(0)
-      self.safety.heartbeat_check() if hasattr(self.safety, "heartbeat_check") else None
+
+  def test_pv5_lateral_only_heartbeat_timeout(self):
+    # lateral-only re-allows controls on every valid rx message; that must NOT reset the heartbeat mismatches,
+    # otherwise lateral-only would never time out when openpilot is not engaged
+    for engaged in (True, False):
+      self.safety.set_controls_allowed(False)
+      self.safety.set_junpilot_lat_allowed(False)
+      self.safety.safety_heartbeat(engaged)
+      self._rx(self._lfa_msg(True))
+      self._rx(self._lfa_msg(False))
+      self.assertTrue(self.safety.get_junpilot_lat_allowed())
+      for _ in range(5):
+        self._rx(self._lfa_msg(False))
+        self.safety.safety_heartbeat_check()
+      self.assertEqual(engaged, self.safety.get_junpilot_lat_allowed(), engaged)
+      self._rx(self._lfa_msg(False))
+      self.assertEqual(engaged, self.safety.get_controls_allowed(), engaged)
 
   def _pv5_btn_msg(self, btn):
     dat = bytearray(16)

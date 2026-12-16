@@ -118,7 +118,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
       // 크루즈 버튼(메인)을 떼도 순정처럼 바로 켬
       const bool main_released = (pv5_btn != 8U) && safety.junpilot_main_prev;
       if (main_released) {
-        safety.controls_allowed = true;
+        enter_controls();
       }
       if (released || main_released) {
         safety.junpilot_long_allowed = true;
@@ -133,7 +133,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
         }
       } else if (pv5_button_prev == HYUNDAI_BTN_CANCEL) {
         if (safety.junpilot_ok_resume && !safety.brake_pressed) {
-          safety.controls_allowed = true;
+          enter_controls();
           safety.junpilot_long_allowed = true;
           safety.junpilot_lat_allowed = true;
         }

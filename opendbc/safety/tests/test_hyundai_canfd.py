@@ -504,6 +504,34 @@ class TestHyundaiCanfdJunpilotPV5Long(unittest.TestCase):
     dat[10] = 3
     self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x10b, 0, bytes(dat))))
 
+  def test_res_only_releases_camera_standstill_hold(self):
+    """12/21: 카메라가 정차 유지(CRUISE_STANDSTILL)면 오파가 출발해도 계기판에 'RES 누르세요'가 남음.
+    롱컨에서 RES는 카메라가 정차 유지일 때만, 오파 허용 중일 때만, 카메라 쪽으로만 통과"""
+    def btn_tx(btn, bus=2, lfa=False):
+      dat = bytearray(16)
+      dat[10] = (btn & 0xF) | (0x80 if lfa else 0)
+      return self._tx(libsafety_py.make_CANPacket(0x10b, bus, bytes(dat)))
+
+    def cam(standstill):
+      self.safety.safety_rx_hook(self.packer.make_can_msg_safety("SCC_CONTROL", 2, {"ACCMode": 1, "MainMode_ACC": 1,
+                                                                                    "CRUISE_STANDSTILL": standstill}))
+
+    for standstill in (0, 1):
+      cam(standstill)
+      for allowed in (False, True):
+        self.safety.set_controls_allowed(allowed)
+        for btn in range(16):
+          expected = allowed and (btn == 3 or (btn == 1 and standstill == 1))
+          self.assertEqual(expected, btn_tx(btn), (standstill, allowed, btn))
+          self.assertFalse(btn_tx(btn, lfa=True), (standstill, allowed, btn))
+        self.assertFalse(btn_tx(1, bus=0))
+    # 정차 유지가 풀리면 다시 막힘
+    self.safety.set_controls_allowed(True)
+    cam(1)
+    self.assertTrue(btn_tx(1))
+    cam(0)
+    self.assertFalse(btn_tx(1))
+
   def test_tx_msgs_and_relay(self):
     # camera's SCC_CONTROL is blocked from the car, ADRV_0x160 (AEB settings) is not
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x1a0))

@@ -196,6 +196,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     safety.junpilot_cam_accel_b = from_offset(GET_BYTES_LE(msg, 17, 2) >> 4, 1023);
     safety.junpilot_cam_accel_valid = true;
     safety.junpilot_cam_mode = (msg->data[8] >> 4) & 0x7U;
+    safety.junpilot_cam_standstill = GET_BIT(msg, 76U);
   }
 
   // cruise state
@@ -285,13 +286,16 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
   // junpilot (PV5): CRUISE_BUTTONS_ALT2 to the camera. Only RES+/SET-/GAP, never LFA or cruise on/off,
   // and only while stock cruise is engaged and controls are allowed.
   // With openpilot longitudinal only GAP (following distance) is allowed, to keep the camera's distance setting
-  // in step with openpilot's (it never changes speed or acceleration).
+  // in step with openpilot's (it never changes speed or acceleration), and RES only while the camera is in its
+  // standstill hold, to release that hold after openpilot drives off. The camera's SCC_CONTROL never reaches the car
+  // in longitudinal mode (only its harder braking may pass), so RES cannot make the car accelerate.
   if (msg->addr == 0x10bU) {
     const uint8_t button = msg->data[10] & 0xFU;
     const bool lfa = GET_BIT(msg, 87U);
     const bool button_ok = (button == HYUNDAI_BTN_RESUME) || (button == HYUNDAI_BTN_SET) || (button == 3U);
     const bool stock_ok = button_ok && safety.cruise_engaged_prev;
-    const bool long_ok = button == 3U;
+    const bool hold_release = (button == HYUNDAI_BTN_RESUME) && safety.junpilot_cam_standstill;
+    const bool long_ok = (button == 3U) || hold_release;
     const bool allowed = safety_setup.hyundai_canfd_junpilot_pv5 && !lfa && safety.controls_allowed &&
                          (safety_setup.hyundai_longitudinal ? long_ok : stock_ok);
     if (!allowed) {

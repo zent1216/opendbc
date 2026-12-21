@@ -291,6 +291,9 @@ typedef struct {
   // junpilot (PV5 longitudinal): camera SCC_CONTROL ACCMode (0 off, 1 on, 2 gas override, 3 standstill, 4 paused)
   // and whether the cruise pause/resume button (nibble 4) was pressed while stock cruise was paused
   uint8_t junpilot_cam_mode;
+  // junpilot (PV5 longitudinal): camera SCC_CONTROL CRUISE_STANDSTILL. The camera stays in this standstill hold (and the cluster
+  // keeps asking the driver to press RES) until it gets RES, even after openpilot has driven off
+  bool junpilot_cam_standstill;
   bool junpilot_ok_resume;
   int junpilot_cam_accel_a;
   int junpilot_cam_accel_b;

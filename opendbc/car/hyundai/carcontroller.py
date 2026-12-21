@@ -491,48 +491,8 @@ class CarController(CarControllerBase):
               can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, Buttons.RES_ACCEL))
             self.last_button_frame = self.frame
 
-      # 준파일럿 (PV5): 버튼은 0x10B. 차간거리 맞추기가 먼저, 그다음 설정속도 맞추기
-      if self.jp_pv5 and CS.pv5_btn_msg is not None:
-        busy = CC.cruiseControl.cancel or CC.cruiseControl.resume
-        driver_btn = CS.cruise_buttons[-1]
-        btn = Buttons.NONE
-        if self.jp_gap.update(int(getattr(CC.cruiseControl, "junpilotGap", 0)), int(CS.out.junpilotCruiseGap),
-                              (CS.out.cruiseState.enabled or self.CP.openpilotLongitudinalControl) and CC.enabled and not busy,
-                              driver_btn == GAP_BUTTON, op_long=self.CP.openpilotLongitudinalControl):
-          btn = GAP_BUTTON
-        speed_btn = self.jp_buttons.update(0.0 if busy or not CC.enabled else CC.cruiseControl.junpilotTargetSpeed,
-                                           CS.out.cruiseState.speedCluster or CS.out.cruiseState.speed,
-                                           CS.out.cruiseState.enabled, CS.out.cruiseState.standstill,
-                                           driver_btn != Buttons.NONE, CS.out.gasPressed or CS.out.brakePressed)
-        if btn == Buttons.NONE:
-          btn = speed_btn
-        # 정차 후 앞차 출발: 순정 SCC가 멈춰 있으면 RES+를 대신 눌러줌 (0.3초 간격)
-        # PV5 롱컨은 cruiseState.standstill을 늘 False로 두므로, 카메라 '정차 유지'를 직접 보고 판단:
-        # 오파가 출발하려 하거나 이미 움직이는데 카메라가 아직 정차 유지면 RES로 풀어 줌 (계기판 메시지 제거).
-        # 정차 유지 중 RES는 설정속도를 바꾸지 않음. 한 번 정차에 최대 10번, 운전자가 버튼·페달을 쓰면 쉼
-        going = CC.enabled and (CS.out.vEgo > 0.5 or CC.actuators.longControlState == LongCtrlState.pid or
-                                CC.actuators.longControlState == LongCtrlState.starting)
-        if not CS.jp_cam_hold or not CC.enabled:
-          self.jp_hold_tries = 0
-        cam_hold_res = (CS.jp_cam_hold and going and self.jp_hold_tries < 10 and driver_btn == Buttons.NONE and
-                        not (CS.out.gasPressed or CS.out.brakePressed))
-        if cam_hold_res and self.frame - self.jp_resume_frame >= 50:
-          btn = Buttons.RES_ACCEL
-          self.jp_resume_frame = self.frame
-          self.jp_hold_tries += 1
-        elif cam_hold_res:
-          btn = Buttons.NONE  # 정차 유지를 푸는 동안 설정속도 맞추기 버튼은 쉼
-        if CC.cruiseControl.resume and CS.out.cruiseState.standstill:
-          btn = Buttons.NONE
-          if self.frame - self.jp_resume_frame >= 30:
-            btn = Buttons.RES_ACCEL
-            self.jp_resume_frame = self.frame
-        if btn != Buttons.NONE and len(self.jp_btn_queue) < 2:
-          self.jp_btn_queue.append(btn)
-        can_sends.extend(self._pv5_press(CS))
-
-      # 준파일럿: 순정 크루즈 설정속도를 목표값으로 맞춤 (취소/재개 버튼을 보낼 때는 쉼)
-      elif not (self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
+      # 준파일럿: 순정 크루즈 설정속도를 목표값으로 맞춤 (취소/재개 버튼을 보낼 때는 쉼). PV5는 아래 0x10B 블록에서
+      elif not self.jp_pv5 and not (self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
         busy = CC.cruiseControl.cancel or CC.cruiseControl.resume
         btn = self.jp_buttons.update(0.0 if busy or not CC.enabled else CC.cruiseControl.junpilotTargetSpeed,
                                      CS.out.cruiseState.speedCluster or CS.out.cruiseState.speed,
@@ -542,5 +502,54 @@ class CarController(CarControllerBase):
           for _ in range(JP_BURST):
             can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, btn))
           self.last_button_frame = self.frame
+
+    # 준파일럿 (PV5): 버튼은 0x10B. 차간거리 맞추기가 먼저, 그다음 설정속도 맞추기.
+    # 12/21: 예전엔 이 블록이 '순정 크루즈일 때(롱컨 아님)'에만 돌아서, 롱컨에서는 차간거리 맞추기도
+    # 카메라 정차 유지 풀기(RES)도 한 번도 실행되지 않았음 → 정차 유지 풀기만 롱컨에서도 돌게 밖으로 뺌.
+    # 롱컨에서 차간거리 맞추기·설정속도 맞추기는 지금처럼 하지 않음 (차간거리 맞추기는 실차 확인 전, 오파가 카메라 단계를
+    # 따라가는 기능과 서로 되먹임할 수 있어서 따로 다룸)
+    if self.jp_pv5 and CS.pv5_btn_msg is not None:
+      op_long = self.CP.openpilotLongitudinalControl
+      busy = CC.cruiseControl.cancel or CC.cruiseControl.resume
+      driver_btn = CS.cruise_buttons[-1]
+      btn = Buttons.NONE
+      if not op_long and self.jp_gap.update(int(getattr(CC.cruiseControl, "junpilotGap", 0)), int(CS.out.junpilotCruiseGap),
+                            (CS.out.cruiseState.enabled or self.CP.openpilotLongitudinalControl) and CC.enabled and not busy,
+                            driver_btn == GAP_BUTTON, op_long=self.CP.openpilotLongitudinalControl):
+        btn = GAP_BUTTON
+      speed_btn = Buttons.NONE
+      if not op_long:
+        speed_btn = self.jp_buttons.update(0.0 if busy or not CC.enabled else CC.cruiseControl.junpilotTargetSpeed,
+                                           CS.out.cruiseState.speedCluster or CS.out.cruiseState.speed,
+                                           CS.out.cruiseState.enabled, CS.out.cruiseState.standstill,
+                                           driver_btn != Buttons.NONE, CS.out.gasPressed or CS.out.brakePressed)
+      if btn == Buttons.NONE:
+        btn = speed_btn
+      # 정차 후 앞차 출발: 순정 SCC가 멈춰 있으면 RES+를 대신 눌러줌 (0.3초 간격)
+      # PV5 롱컨은 cruiseState.standstill을 늘 False로 두므로, 카메라 '정차 유지'를 직접 보고 판단:
+      # 오파가 출발하려 하거나 이미 움직이는데 카메라가 아직 정차 유지면 RES로 풀어 줌 (계기판 메시지 제거).
+      # 정차 유지 중 RES는 설정속도를 바꾸지 않음. 한 번 정차에 최대 10번, 운전자가 버튼·페달을 쓰면 쉼
+      going = CC.enabled and (CS.out.vEgo > 0.5 or CC.actuators.longControlState == LongCtrlState.pid or
+                              CC.actuators.longControlState == LongCtrlState.starting)
+      # 롱컨에서는 판다가 카메라 '정차 유지' 비트(CRUISE_STANDSTILL)가 켜졌을 때만 RES를 통과시키므로 같은 기준으로 판단
+      cam_hold = CS.jp_cam_standstill if op_long else CS.jp_cam_hold
+      if not cam_hold or not CC.enabled:
+        self.jp_hold_tries = 0
+      cam_hold_res = (cam_hold and going and self.jp_hold_tries < 10 and driver_btn == Buttons.NONE and
+                      not (CS.out.gasPressed or CS.out.brakePressed))
+      if cam_hold_res and self.frame - self.jp_resume_frame >= 50:
+        btn = Buttons.RES_ACCEL
+        self.jp_resume_frame = self.frame
+        self.jp_hold_tries += 1
+      elif cam_hold_res:
+        btn = Buttons.NONE  # 정차 유지를 푸는 동안 설정속도 맞추기 버튼은 쉼
+      if CC.cruiseControl.resume and CS.out.cruiseState.standstill:
+        btn = Buttons.NONE
+        if self.frame - self.jp_resume_frame >= 30:
+          btn = Buttons.RES_ACCEL
+          self.jp_resume_frame = self.frame
+      if btn != Buttons.NONE and len(self.jp_btn_queue) < 2:
+        self.jp_btn_queue.append(btn)
+      can_sends.extend(self._pv5_press(CS))
 
     return can_sends

@@ -86,12 +86,23 @@ DRIVER_RELEASE_TIME = 1.2      # s
 # PV5 조향 신호는 120도까지라 헤어핀은 오파 혼자 못 돌고, 사람이 거들면 오파가 버텨서 무거웠음 (12/11 사용자 보고)
 SHARP_YIELD_ANGLE = 90.        # deg
 SHARP_YIELD_SPEED = 50. / 3.6  # m/s, 이보다 느릴 때만
+# 12/22 10:27 램프(핸들 80~111도, 28~31km/h): 손을 얹거나 커브 반발력만으로도 걸러진 토크가 커브 내내 55를 넘어서(86%)
+# 목표가 90도를 넘자마자 넘기기로 들어가 힘이 213→8로 빠지고, 핸들이 0.3초 만에 84→47도로 풀림 (5번 반복).
+# → 깜빡이가 없으면 '운전자가 커브 안쪽으로 오파 명령보다 더 돌리고 있을 때'만 넘기고, 넘긴 뒤에도 힘을 85까지만 뺀다.
+#   명령각은 핸들을 그대로 따라가므로 무겁지 않고, 손을 놓아도 핸들이 제자리로 튀지 않는다.
+#   커브 바깥쪽으로 세게 돌리는 건 운전자 따라가기(300 넘게 0.2초)가 처리한다.
+SHARP_YIELD_TORQUE = 80.        # 커브 안쪽 방향만 (반발력은 항상 바깥쪽이라 안 걸림)
+SHARP_YIELD_LEAD = 1.0         # deg, 핸들이 명령각보다 커브 안쪽으로 이만큼 앞서 있으면 운전자가 돌리는 것
+SHARP_YIELD_GAIN = 85.         # 순정 카메라가 운전자 개입 때 쓰는 값
 # 핸들 풀림 막지 않기: 실제 핸들이 오파 명령보다 모델 목표 쪽으로 더 가 있으면(저절로·사람이 푸는 중) 붙잡지 않음.
 # 급커브를 나와 힘을 빼면 오파가 크게 꺾인 각도를 붙잡고 초당 30도로 천천히 풀어 위험했음 (12/11 사용자 보고)
 UNWIND_GAP = 3.                # deg, 이보다 더 앞서 있으면
 UNWIND_SPEED = 60. / 3.6       # m/s, 이보다 느릴 때만
 UNWIND_GAIN = 10.              # 그동안 조향 힘 (평소 150~234, 회전 양보 8): 명령이 따라올 때까지 거의 놓아 둠
 UNWIND_GAIN_DOWN = 15.         # 프레임당
+# 목표가 아직 크게 꺾여 있으면(커브 한가운데) 힘을 다 빼지 않음: 다 빼면 핸들이 튀어 풀림 (12/22 램프)
+UNWIND_KEEP_ANGLE = [15., 45.]
+UNWIND_KEEP_GAIN = [UNWIND_GAIN, 85.]
 # 같이 돌리기 (12/13 사용자 요청·로그): 오파가 돌리려는 쪽으로 운전자가 거들면 힘을 빼지 않고 함께 돌림.
 # 예전엔 거들기만 해도 '운전자가 잡았다'로 보고 힘을 85(급커브는 8)까지 빼서 핸들을 통째로 넘겼음.
 # 운전자가 오파보다 더 돌리거나 반대로 돌릴 때만 지금처럼 넘겨줌.
@@ -216,7 +227,10 @@ class CarController(CarControllerBase):
       sharp = (CC.latActive and CS.out.vEgoRaw < SHARP_YIELD_SPEED and
                max(abs(actuators.steeringAngleDeg), abs(CS.out.steeringAngleDeg)) > SHARP_YIELD_ANGLE)
       was_yield = self.turn_yield
-      if (low_turn or sharp) and tq > TURN_YIELD_TORQUE and not assisting:
+      wheel = CS.out.steeringAngleDeg
+      into = 1.0 if wheel > 0 else -1.0  # 커브 안쪽 방향
+      sharp_drv = sharp and self.driver_tq_f * into > SHARP_YIELD_TORQUE and (wheel - self.apply_angle_last) * into > SHARP_YIELD_LEAD
+      if ((low_turn and tq > TURN_YIELD_TORQUE) or sharp_drv) and not assisting:
         if not self.turn_yield:
           self.sharp_yield = sharp and not low_turn
         self.turn_yield = True
@@ -294,9 +308,11 @@ class CarController(CarControllerBase):
       # 손만 얹어도 토크가 100~300 나와서 순간값으로 판단하면 힘이 수시로 빠졌다 들어왔다 함
       if CC.latActive:
         if self.turn_yield:
-          self.angle_gain = max(self.angle_gain - TURN_YIELD_GAIN_DOWN, TURN_YIELD_GAIN)
+          low = min(SHARP_YIELD_GAIN, self.angle_gain) if self.sharp_yield else TURN_YIELD_GAIN
+          self.angle_gain = max(self.angle_gain - TURN_YIELD_GAIN_DOWN, low)
         elif self.unwind:
-          self.angle_gain = max(self.angle_gain - UNWIND_GAIN_DOWN, min(UNWIND_GAIN, self.angle_gain))
+          keep = float(np.interp(abs(actuators.steeringAngleDeg), UNWIND_KEEP_ANGLE, UNWIND_KEEP_GAIN))
+          self.angle_gain = max(self.angle_gain - UNWIND_GAIN_DOWN, min(keep, self.angle_gain))
         elif assisting:
           # 같이 돌리는 중: 힘을 빼지 않음 (빠져 있었으면 평소처럼 회복)
           max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))

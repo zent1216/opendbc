@@ -7,6 +7,7 @@ from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai.junpilot_navi import Pv5Navi, message_fresh, valid_limit
 from opendbc.car.hyundai.junpilot_cutin import CutInDetector, RADAR_ADDRS, RADAR_MSG
+from opendbc.car.hyundai.junpilot_sidefront import SideFront
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, Buttons, CarControllerParams
 from opendbc.car.interfaces import CarStateBase
@@ -74,6 +75,8 @@ class CarState(CarStateBase):
     self.jp_cutin = CutInDetector()
     self.jp_cutin_frame = -1
     self.jp_cutin_out = (0.0, 0.0, 0.0)
+    self.jp_side = SideFront()
+    self.jp_side_out = (False, False)
 
     self.cruise_info = {}
 
@@ -386,7 +389,12 @@ class CarState(CarStateBase):
         v, d = self.jp_cutin.update(tracks, ret.vEgo, DT_CTRL * JP_CUTIN_EVERY, curv,
                                     bool(ret.leftBlinker or ret.rightBlinker))
         self.jp_cutin_out = (v, d, self.jp_cutin.y if v > 0 else 0.0)
+        self.jp_side_out = self.jp_side.update(DT_CTRL * JP_CUTIN_EVERY, tracks, ret.vEgo, curv, bool(ret.leftBlinker), bool(ret.rightBlinker),
+                                               bool(ret.leftBlindspot), bool(ret.rightBlindspot))
       ret.junpilotCutInSpeed, ret.junpilotCutInDist, ret.junpilotCutInLat = self.jp_cutin_out
+      # 차선을 바꾸려는 쪽 앞에 차가 있어도 '옆에 차 있음'으로 (차선 변경 시작을 막고 안내)
+      ret.leftBlindspot = bool(ret.leftBlindspot or self.jp_side_out[0])
+      ret.rightBlindspot = bool(ret.rightBlindspot or self.jp_side_out[1])
 
     return ret
 

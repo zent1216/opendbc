@@ -8,7 +8,8 @@ from opendbc.car.hyundai.values import CAR, DBC
 
 
 class Sim:
-  def __init__(self):
+  def __init__(self, quick=False):
+    self.quick = quick
     CP = CarInterface.get_non_essential_params(CAR.KIA_PV5)
     self.cc = CarController(DBC[CP.carFingerprint], CP)
 
@@ -16,6 +17,8 @@ class Sim:
     CC = structs.CarControl()
     CC.latActive = CC.enabled = True
     CC.actuators.steeringAngleDeg = tgt
+    CC.cruiseControl.junpilotQuickYield = self.quick
+    CC.cruiseControl.junpilotTurnYieldSpeed = 30. / 3.6
     out = structs.CarState()
     out.steeringAngleDeg, out.steeringTorque, out.vEgoRaw, out.vEgo, out.leftBlinker = wheel, tq, kph / 3.6, kph / 3.6, blink
     try:
@@ -159,12 +162,12 @@ def test_real_log_left_turn_1215_not_held():
   assert worst <= 30, worst
 
 
-def _replay_ramp_1222(closed):
+def _replay_ramp_1222(closed, quick=False):
   """12/22 10:27 램프 실제 로그. closed=True 면 핸들은 로그 대신 단순 모형(로그의 힘-각도 관계에 맞춤)으로 움직임."""
   import json
   import os
   rows = json.load(open(os.path.join(os.path.dirname(__file__), "pv5_ramp_1222.json")))["rows"]
-  sim = Sim()
+  sim = Sim(quick)
   c, w, res = sim.cc, rows[0][2], []
   c.angle_gain, c.apply_angle_last, c.angle_target_f, c.angle_hold = 210., w, w, w
   for tgt, _lat, wheel, tq, v, lb, rb in rows:
@@ -225,3 +228,104 @@ def test_unwind_mid_curve_keeps_some_force():
     _, g, _, u = sim.step(60., max(w - i * 1.6, 60.), 0, 30.)
     low, n = min(low, g if u else 999.), n + u
   assert n >= 12 and 80 <= low < 100, (n, low)
+
+
+# ── 빠른 양보 (12/27) ──
+def _wheel(w, a, g, tq):
+  """단순 핸들 모형: 조향 힘(k)이 명령각으로, 복원력이 0도로, 운전자 토크가 그 방향으로 당김."""
+  k = 0.127 * g
+  return w + ((k * a + 0.35 * tq) / (1. + k) - w) * 0.1
+
+
+def _settle(sim, tgt, kph, n=500):
+  w = 0.
+  for i in range(n):
+    a, g, *_ = sim.step(tgt * min(i / 200., 1.), w, 0, kph)
+    w = _wheel(w, a, g, 0)
+  return w
+
+
+def test_quick_yields_fast_and_moves_more():
+  moved = {}
+  for quick in (False, True):
+    sim = Sim(quick)
+    w, t_low = _settle(sim, 0., 60.), None
+    for i in range(60):
+      a, g, *_ = sim.step(0., w, 350, 60.)
+      w = _wheel(w, a, g, 350)
+      t_low = i if t_low is None and g <= 100 else t_low
+    moved[quick] = (w, t_low)
+  assert moved[True][1] is not None and moved[True][1] <= 30, moved
+  assert moved[True][0] > moved[False][0] * 1.5, moved
+
+
+def test_quick_resting_hands_do_not_yield():
+  for kph, tgt, tq in ((100., 0., 150), (100., 8., -200), (60., 20., -220), (30., 60., -250), (40., 0., -120)):
+    sim = Sim(True)
+    w = _settle(sim, tgt, kph)
+    lowest = 999.
+    for _ in range(500):  # 손 무게·반발력이 5초 이어짐
+      a, g, *_ = sim.step(tgt, w, tq, kph)
+      w, lowest = _wheel(w, a, g, tq), min(lowest, g)
+    assert not sim.cc.drv_follow and lowest > 140, (kph, tgt, tq, lowest)
+
+
+def test_quick_low_speed_does_not_grab_back_mid_turn():
+  for blink in (True, False):
+    sim = Sim(True)
+    w, given, back = _settle(sim, 0., 15.), False, 0
+    for i in range(500):
+      tq = 260 if i % 130 < 80 else 20   # 돌리는 중 0.5초씩 힘이 약해짐
+      a, g, y, _ = sim.step(5., w, tq, 15., blink)
+      w = _wheel(w, a, g, 0) if tq < 100 else min(w + 0.5, 200.)
+      now = y or sim.cc.drv_follow
+      back += given and not now
+      given = given or now
+    assert given and back == 0, (blink, back)
+
+
+def test_quick_takes_back_soon_after_release_on_path():
+  sim = Sim(True)
+  w = _settle(sim, 0., 60.)
+  for _ in range(35):
+    a, g, *_ = sim.step(0., w, 350, 60.)
+    w = _wheel(w, a, g, 350)
+  assert sim.cc.drv_follow
+  for _ in range(110):   # 손을 놓음, 오파가 가려는 각도도 지금 핸들 근처
+    a, g, *_ = sim.step(w, w, 0, 60.)
+  assert not sim.cc.drv_follow and g > 200
+
+
+def test_quick_takes_back_smoothly_when_off_path():
+  sim = Sim(True)
+  w = _settle(sim, 0., 40.)
+  for _ in range(150):
+    a, g, *_ = sim.step(0., w, 450, 40.)
+    w = _wheel(w, a, g, 450)
+  for _ in range(300):
+    a, g, *_ = sim.step(0., w, 0, 40.)
+    w = _wheel(w, a, g, 0)
+  assert abs(w) < 2. and g > 150
+
+
+def test_help_never_runs_away():
+  """보태는 힘은 운전자 토크가 있을 때만, 최대 1.5도 앞서기만. 손을 놓으면 더 돌지 않음."""
+  for kph in (10., 25., 40., 80.):
+    sim = Sim(True)
+    w = _settle(sim, 0., kph)
+    for _ in range(300):
+      a, g, *_ = sim.step(0., w, 300, kph, kph < 30)
+      if sim.cc.drv_follow or sim.cc.turn_yield:
+        assert a - w < 3.5, (kph, a, w)
+      w = _wheel(w, a, g, 300)
+    peak = w
+    for _ in range(300):
+      a, g, *_ = sim.step(0., w, 0, kph, kph < 30)
+      w = _wheel(w, a, g, 0)
+      assert w <= peak + 1.0, (kph, w, peak)
+
+
+def test_quick_real_ramp_1222_keeps_force():
+  for closed in (False, True):
+    res = _replay_ramp_1222(closed, True)[100:]
+    assert min(g for _, _, g, _ in res) > 80

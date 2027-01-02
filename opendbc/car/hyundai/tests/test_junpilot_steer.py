@@ -391,14 +391,14 @@ class _EPS:
     CP = CarInterface.get_non_essential_params(CAR.KIA_PV5)
     self.cc, self.test = CarController(DBC[CP.carFingerprint], CP), test
 
-  def step(self, tgt, wheel, kph, fault=0, active=True, lat=True):
+  def step(self, tgt, wheel, kph, fault=0, active=True, lat=True, blink=True):
     CC = structs.CarControl()
     CC.latActive = CC.enabled = lat
     CC.actuators.steeringAngleDeg = tgt
     CC.cruiseControl.junpilotQuickYield = True
     CC.cruiseControl.junpilotBigTurnTest = self.test
     out = structs.CarState()
-    out.steeringAngleDeg, out.vEgoRaw, out.vEgo = wheel, kph / 3.6, kph / 3.6
+    out.steeringAngleDeg, out.vEgoRaw, out.vEgo, out.leftBlinker = wheel, kph / 3.6, kph / 3.6, blink
     try:
       self.cc.update(CC, NS(out=out, lfa_alt=None, pv5_aci_fault=fault, pv5_aci_active=active), 0)
     except Exception:
@@ -431,3 +431,21 @@ def test_angle_limit_backs_off_on_eps_fault():
 def test_angle_limit_inactive_stays_at_stock_range():
   e = _EPS()
   assert e.step(0., 160., 5., lat=False) == 119.9
+
+
+# ── 골목 쏠림 (2027-01-03 03:40) ──
+def test_no_extra_force_without_driver_intent():
+  e, a = _EPS(), 0.
+  for _ in range(600):
+    a = e.step(-200., a, 10., blink=False)
+  assert a >= -119.95 and e.cc.angle_gain <= 171.      # 깜빡이도 손힘도 없으면 한계·힘을 높이지 않음
+
+
+def test_refusing_wrong_path_is_light():
+  """오파가 오른쪽 150도를 원할 때 왼쪽으로 300만 밀면 거의 다 비켜 줌."""
+  sim = Sim(True)
+  w = _settle(sim, -25., 9.)
+  for _ in range(150):
+    a, g, *_ = sim.step(-150., w, 300., 9.)
+    w = _wheel(w, a, g, 300.)
+  assert (sim.cc.share > 0.9 or sim.cc.turn_yield) and w > -25. and g <= 85., (sim.cc.share, w, g)

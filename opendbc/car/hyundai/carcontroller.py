@@ -92,6 +92,7 @@ SHARE_TORQUE = [150., 300.]    # 이 사이에서 몫 0 → 1
 SHARE_OUT_TORQUE = [230., 380.]   # 커브 바깥쪽: 손 무게·반발력이 섞이므로 더 세게 밀어야
 SHARE_DEEP_TORQUE = [300., 500.]  # 많이 꺾인 급커브의 바깥쪽 (12/22 램프 핸들 풀림)
 SHARE_LEAD = [0.2, 1.0]        # deg, 핸들이 오파가 가려는 각도보다 운전자가 미는 쪽으로 앞서 있어야 (뒤에 있으면 같이 돌리는 중)
+SHARE_REFUSE_SPEED, SHARE_REFUSE_GAP = 25. / 3.6, 8.   # m/s, deg
 SHARE_UP_TAU, SHARE_DOWN_TAU = 0.06, 0.25   # s, 넘기기는 빠르게, 돌려받기는 부드럽게
 SHARE_GAIN_ANGLE = [10., 40.]  # 몫이 1일 때 조향 힘
 SHARE_GAIN = [40., 85.]
@@ -112,6 +113,7 @@ HELP_YIELD_GAIN = 45.          # 저속 회전 양보 중 보탤 때의 조향 �
 # ① 저속 떨림을 줄이려고 낮춘 힘(150~215) 때문에 명령 90~120도에서 손을 놓으면 11~12도 덜 꺾임 → 크게 꺾을 때만 힘을 높임
 BIG_TURN_ANGLE = [40., 80.]
 BIG_TURN_GAIN = 245.
+BIG_TURN_TORQUE = 90.          # 깜빡이가 없을 땐 운전자가 같은 쪽으로 이만큼 돌려야
 # ② 깜빡이 회전에서 손힘 55만 있어도 다 넘기던 것 → 오파도 같은 쪽으로 돌리는 중이고 할 수 있는 각도면 나눠 잡기로만 비켜 줌
 TURN_SHARE_ANGLE = 20.         # deg, 오파 목표가 운전자가 미는 쪽으로 이만큼 꺾여 있으면 '같이 도는 중'
 TURN_SHARE_TORQUE = 110.       # 오파가 아직 안 꺾을 때, 깜빡이 회전을 다 넘겨받는 손힘 (원래 55: 손만 얹어도 넘어감)
@@ -196,6 +198,7 @@ class CarController(CarControllerBase):
     self.quick_tq, self.share, self.yield_off_t = 0.0, 0.0, 0.0  # 나눠 잡기
     self.angle_max = ANGLE_MAX    # 지금 쓰는 최대 명령각
     self.angle_test_off, self.angle_test_t = False, 0.0  # 시험 중 조향 모터가 꺼져서 이번 주행은 그만둠
+    self.big_turn = False         # 운전자도 돌려는 회전 (깜빡이 또는 같은 쪽으로 돌림)
     self.together_t = 0.0
     self.share_back = False        # 돌려받아 오파 각도로 돌아가는 중
     self.turn_release = 0.0  # 양보 끝난 뒤 남은 천천히 잡기 시간
@@ -242,7 +245,7 @@ class CarController(CarControllerBase):
         self.angle_test_off = True
     else:
       self.angle_test_t = 0.0
-    want = bool(getattr(CC.cruiseControl, "junpilotBigTurnTest", False)) and not self.angle_test_off and CS.out.vEgoRaw < ANGLE_TEST_SPEED
+    want = bool(getattr(CC.cruiseControl, "junpilotBigTurnTest", False)) and self.big_turn and not self.angle_test_off and CS.out.vEgoRaw < ANGLE_TEST_SPEED
     if not CC.latActive:
       self.angle_max = ANGLE_MAX
     elif want:
@@ -301,6 +304,9 @@ class CarController(CarControllerBase):
       side = 1.0 if self.driver_tq_f > 0 else -1.0
       together = (quick_on and actuators.steeringAngleDeg * side > TURN_SHARE_ANGLE and
                   abs(actuators.steeringAngleDeg) < self.angle_max and (wheel - actuators.steeringAngleDeg) * side < TURN_SHARE_OVER)
+      # 깜빡이도 없고 운전자도 안 돌리는데 오파만 크게 꺾으면 힘을 높이지 않음 (2027-01-03 골목에서 차·구조물 쪽으로 쏠림)
+      self.big_turn = quick_on and CC.latActive and (CS.out.leftBlinker or CS.out.rightBlinker or
+                                                     (tq > BIG_TURN_TORQUE and actuators.steeringAngleDeg * side > TURN_SHARE_ANGLE))
       # 오파가 돌릴 수 있는 끝까지 돌렸는데 길은 더 꺾여 있고 운전자도 그쪽으로 밀면, 버티지 않고 바로 넘김
       at_limit = (quick_on and CC.latActive and CS.out.vEgoRaw < SHARP_YIELD_SPEED and tq > TURN_SHARE_TORQUE and
                   actuators.steeringAngleDeg * side > self.angle_max + 5. and self.apply_angle_last * side > self.angle_max - 1.)
@@ -333,9 +339,12 @@ class CarController(CarControllerBase):
       if quick:
         s = 1.0 if self.quick_tq > 0 else -1.0
         help_deg = s * HELP_LEAD * float(np.interp(qtq, HELP_TORQUE, [0., 1.]) * np.interp(CS.out.vEgoRaw * 3.6, HELP_SPEED_KPH, [1., 0.]))
-        bend = max(abs(wheel), abs(actuators.steeringAngleDeg))
+        # 저속에서 오파가 더 꺾으려는 걸 반대로 미는 것은 거절이므로 커브 바깥쪽 기준(더 세게 밀어야)을 쓰지 않음.
+        # 예전엔 오파 목표각이 클수록 더 세게 버텨야 했음 (2027-01-03 골목: 토크 450으로 2초 넘게)
+        refuse = CS.out.vEgoRaw < SHARE_REFUSE_SPEED and (actuators.steeringAngleDeg - wheel) * s < -SHARE_REFUSE_GAP
+        bend = abs(wheel)
         outward = bend > QUICK_CURVE_ANGLE and s * wheel < 0
-        need = SHARE_TORQUE if not outward else SHARE_DEEP_TORQUE if bend > QUICK_DEEP_ANGLE else SHARE_OUT_TORQUE
+        need = SHARE_TORQUE if not outward or refuse else SHARE_DEEP_TORQUE if bend > QUICK_DEEP_ANGLE else SHARE_OUT_TORQUE
         lead = max((wheel - actuators.steeringAngleDeg) * s, (wheel - self.apply_angle_last) * s)
         want = float(np.interp(qtq, need, [0., 1.]) * np.interp(lead, SHARE_LEAD, [0., 1.])) if not assisting else 0.0
         tau = SHARE_UP_TAU if want > self.share else SHARE_DOWN_TAU
@@ -429,19 +438,19 @@ class CarController(CarControllerBase):
           keep = float(np.interp(abs(actuators.steeringAngleDeg), UNWIND_KEEP_ANGLE, UNWIND_KEEP_GAIN))
           self.angle_gain = max(self.angle_gain - UNWIND_GAIN_DOWN, min(keep, self.angle_gain))
         elif quick and self.share > 0.0:
-          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, quick)
+          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, self.big_turn)
           low = float(np.interp(max(abs(actuators.steeringAngleDeg), abs(wheel)), SHARE_GAIN_ANGLE, SHARE_GAIN))
           goal = max_gain + self.share * (low - max_gain)
           self.angle_gain = float(np.clip(goal, self.angle_gain - SHARE_GAIN_DOWN, self.angle_gain + SHARE_GAIN_UP))
         elif assisting:
           # 같이 돌리는 중: 힘을 빼지 않음 (빠져 있었으면 평소처럼 회복)
-          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, quick)
+          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, self.big_turn)
           self.angle_gain = min(self.angle_gain + self.params.ANGLE_TORQUE_GAIN_UP, max_gain)
         elif tq > ANGLE_OVERRIDE_TORQUE and not quick:
           self.angle_gain = max(self.angle_gain - self.params.ANGLE_TORQUE_GAIN_DOWN, self.params.ANGLE_TORQUE_GAIN_OVERRIDE)
         elif quick or tq < ANGLE_OVERRIDE_TORQUE * 0.6:
           # 저속은 조향 힘을 낮춰 덜 딱딱하게 (사람처럼 느슨하게 잡음, 운전자가 끼어들기도 쉬움)
-          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, quick)
+          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, self.big_turn)
           gain_up = TURN_YIELD_RELEASE_GAIN_UP if (self.turn_release > 0 and v_kph < 40.) else self.params.ANGLE_TORQUE_GAIN_UP
           if quick and self.turn_release <= 0:
             gain_up = SHARE_GAIN_UP

@@ -352,3 +352,82 @@ def test_quick_real_ramp_1222_keeps_force():
   for closed in (False, True):
     res = _replay_ramp_1222(closed, True)[100:]
     assert min(g for _, _, g, _ in res) > 80
+
+
+# ── 큰 회전 (2027-01-03) ──
+def _turn(quick, tgt, tq, kph=15., n=400):
+  """깜빡이 켠 회전: 오파 목표가 2초 동안 tgt까지 꺾이고 운전자는 tq로 살짝 거듦. (핸들 각, 넘긴 프레임 수, 최대 명령각)"""
+  sim = Sim(quick)
+  w, given, top = 0., 0, 0.
+  for i in range(n):
+    a, g, y, _ = sim.step(tgt * min(i / 200., 1.), w, tq, kph, True)
+    w = _wheel(w, a, g, tq)
+    given += y
+    top = max(top, abs(a))
+  return w, given, top
+
+
+def test_light_hand_does_not_give_up_turn():
+  for tgt in (60., 100., -100.):
+    s = 1. if tgt > 0 else -1.
+    w, given, _ = _turn(True, tgt, 90. * s)
+    assert given == 0 and abs(w) > abs(tgt) * 0.9, (tgt, w, given)
+  assert _turn(False, 100., 90.)[1] > 100      # 예전: 손힘 90에 다 넘김
+
+
+def test_turn_beyond_limit_still_hands_over():
+  assert _turn(True, 220., 130.)[1] > 100
+
+
+def test_big_turn_has_more_force():
+  cc = Sim(True).cc
+  assert cc._max_gain(10., 100., True) > cc._max_gain(10., 100., False) + 50
+  assert cc._max_gain(10., 5., True) == cc._max_gain(10., 5., False)   # 작은 각은 그대로 (저속 떨림)
+
+
+class _EPS:
+  """한계 시험용: 조향 모터 상태까지 흉내."""
+  def __init__(self, test=True):
+    CP = CarInterface.get_non_essential_params(CAR.KIA_PV5)
+    self.cc, self.test = CarController(DBC[CP.carFingerprint], CP), test
+
+  def step(self, tgt, wheel, kph, fault=0, active=True, lat=True):
+    CC = structs.CarControl()
+    CC.latActive = CC.enabled = lat
+    CC.actuators.steeringAngleDeg = tgt
+    CC.cruiseControl.junpilotQuickYield = True
+    CC.cruiseControl.junpilotBigTurnTest = self.test
+    out = structs.CarState()
+    out.steeringAngleDeg, out.vEgoRaw, out.vEgo = wheel, kph / 3.6, kph / 3.6
+    try:
+      self.cc.update(CC, NS(out=out, lfa_alt=None, pv5_aci_fault=fault, pv5_aci_active=active), 0)
+    except Exception:
+      pass
+    return self.cc.apply_angle_last
+
+
+def test_angle_limit_test_mode():
+  for test, kph, top in ((False, 10., 119.9), (True, 10., 139.9), (True, 28., 119.9)):
+    e, a = _EPS(test), 0.
+    for _ in range(600):
+      a = e.step(200., a, kph)
+    assert abs(a - top) < 0.05 or (kph > 25. and a <= 119.9), (test, kph, a)
+
+
+def test_angle_limit_backs_off_on_eps_fault():
+  for bad in ({"fault": 4}, {"fault": 1}, {"active": False}):
+    e, a = _EPS(), 0.
+    for _ in range(600):
+      a = e.step(200., a, 10.)
+    assert a > 139.
+    for _ in range(100):
+      last, a = a, e.step(200., a, 10., **bad)
+      assert abs(a - last) < 1.3      # 한꺼번에 튀지 않음 (판다가 막지 않게)
+    for _ in range(300):
+      a = e.step(200., a, 10.)
+    assert a <= 119.95 and e.cc.angle_test_off, (bad, a)
+
+
+def test_angle_limit_inactive_stays_at_stock_range():
+  e = _EPS()
+  assert e.step(0., 160., 5., lat=False) == 119.9

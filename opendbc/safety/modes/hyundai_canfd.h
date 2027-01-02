@@ -261,8 +261,9 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
   // junpilot (PV5): angle steering command LFA_ALT (0xCB) replaces the camera's (blocked by check_relay).
   // ADAS_ActvACILvl2Sta: 2 = steering, 1 = ready. Angle is ADAS_StrAnglReqVal (14 bit signed, 0.1 deg).
   if (msg->addr == 0xCBU) {
+    // Not steering: the angle mirrors the wheel, capped at 119.9 deg like the camera does.
     const AngleSteeringLimits PV5_ANGLE_LIMITS = {
-      .max_angle = 1199,  // 119.9 deg, signal limit
+      .max_angle = 1199,
       .angle_deg_to_can = 10.f,
       .frequency = 100U,
     };
@@ -277,7 +278,11 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
     const int desired_angle = to_signed(GET_BYTES_LE(msg, 4, 2) & 0x3FFFU, 14);
     const bool steer_control_enabled = (lvl2_sta == 2U);
     const bool valid_state = (aci_sta == 0U) && ((lvl2_sta == 1U) || (lvl2_sta == 2U));
-    if (!safety_setup.hyundai_canfd_junpilot_pv5 || !valid_state ||
+    // The vehicle model checks only limit lateral accel and jerk, which allow any angle at low speed.
+    // Cap the angle while steering at 140 deg: a related EPS (EV9) drops out near 138 deg.
+    const int PV5_MAX_ACTIVE_ANGLE = 1400;
+    const bool angle_too_big = steer_control_enabled && safety_max_limit_check(desired_angle, PV5_MAX_ACTIVE_ANGLE, -PV5_MAX_ACTIVE_ANGLE);
+    if (!safety_setup.hyundai_canfd_junpilot_pv5 || !valid_state || angle_too_big ||
         steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, PV5_ANGLE_LIMITS, PV5_ANGLE_PARAMS)) {
       tx = false;
     }

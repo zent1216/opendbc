@@ -108,8 +108,21 @@ HELP_TORQUE = [120., 300.]
 HELP_LEAD = 1.5                # deg, 최대 앞세우는 각도
 HELP_SPEED_KPH = [45., 65.]    # 이 사이에서 줄어 고속에서는 보태지 않음 (넘겨주기만)
 HELP_YIELD_GAIN = 45.          # 저속 회전 양보 중 보탤 때의 조향 힘 (원래 8)
+# 큰 회전 (2027-01-03, '핸들 나눠 잡기'를 켰을 때): 오파 조향 중 115도 이하 회전 131번 중 손힘 거의 없이 돈 건 13번뿐이었음.
+# ① 저속 떨림을 줄이려고 낮춘 힘(150~215) 때문에 명령 90~120도에서 손을 놓으면 11~12도 덜 꺾임 → 크게 꺾을 때만 힘을 높임
+BIG_TURN_ANGLE = [40., 80.]
+BIG_TURN_GAIN = 245.
+# ② 깜빡이 회전에서 손힘 55만 있어도 다 넘기던 것 → 오파도 같은 쪽으로 돌리는 중이고 할 수 있는 각도면 나눠 잡기로만 비켜 줌
+TURN_SHARE_ANGLE = 20.         # deg, 오파 목표가 운전자가 미는 쪽으로 이만큼 꺾여 있으면 '같이 도는 중'
+TURN_SHARE_TORQUE = 110.       # 오파가 아직 안 꺾을 때, 깜빡이 회전을 다 넘겨받는 손힘 (원래 55: 손만 얹어도 넘어감)
+TURN_SHARE_BACK = (150., 0.25) # (토크, 초) 다 넘겼더라도 오파가 같이 돌기 시작했고 손힘이 이보다 약하면 다시 같이 잡음
+TURN_SHARE_OVER = 12.          # deg, 운전자가 오파 목표보다 이만큼 더 돌리면 넘김
+# ③ 120도 한계 넘겨 보기 (시험 설정). 순정은 119.9도까지만 보냄. 비슷한 EV9은 206도를 요청했을 때 약 138도에서 조향 모터가 꺼짐.
+#    판다도 140도까지만 허용. 조향 모터가 고장·꺼짐을 알리면 시동을 다시 걸 때까지 119.9도로 돌아감
+ANGLE_MAX, ANGLE_MAX_TEST = 119.9, 139.9
+ANGLE_TEST_SPEED = 25. / 3.6   # m/s
 # 급커브 양보: 핸들을 크게 꺾는 커브(목표나 실제 각도가 90도 넘게)에서는 깜빡이 없이도 살짝 돌리면 바로 넘겨줌.
-# PV5 조향 신호는 120도까지라 헤어핀은 오파 혼자 못 돌고, 사람이 거들면 오파가 버텨서 무거웠음 (12/11 사용자 보고)
+# PV5 순정 조향 신호는 120도까지라 헤어핀은 오파 혼자 못 돌고, 사람이 거들면 오파가 버텨서 무거웠음 (12/11 사용자 보고)
 SHARP_YIELD_ANGLE = 90.        # deg
 SHARP_YIELD_SPEED = 50. / 3.6  # m/s, 이보다 느릴 때만
 # 12/22 10:27 램프(핸들 80~111도, 28~31km/h): 손을 얹거나 커브 반발력만으로도 걸러진 토크가 커브 내내 55를 넘어서(86%)
@@ -181,6 +194,9 @@ class CarController(CarControllerBase):
     self.driver_tq_f = 0.0
     self.turn_yield = False
     self.quick_tq, self.share, self.yield_off_t = 0.0, 0.0, 0.0  # 나눠 잡기
+    self.angle_max = ANGLE_MAX    # 지금 쓰는 최대 명령각
+    self.angle_test_off, self.angle_test_t = False, 0.0  # 시험 중 조향 모터가 꺼져서 이번 주행은 그만둠
+    self.together_t = 0.0
     self.share_back = False        # 돌려받아 오파 각도로 돌아가는 중
     self.turn_release = 0.0  # 양보 끝난 뒤 남은 천천히 잡기 시간
     self.drv_follow = False
@@ -211,6 +227,29 @@ class CarController(CarControllerBase):
       self.jp_btn_release = JP_RELEASE_FRAMES
     self.last_button_frame = self.frame
     return [hyundaicanfd.create_pv5_buttons(self.packer, self.CAN, CS.pv5_btn_msg, cnt + 1, self.jp_btn_cur)]
+
+  def _max_gain(self, v_kph, target, big):
+    """속도별 조향 힘. 크게 꺾을 때는 저속에서도 힘을 높임."""
+    base = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
+    return float(np.interp(abs(target), BIG_TURN_ANGLE, [base, BIG_TURN_GAIN])) if big else base
+
+  def _update_angle_max(self, CC, CS):
+    """120도 넘겨 보기 시험. 조향 모터가 멈추면 이번 주행은 그만둔다. 한계는 천천히만 바뀜(명령이 튀지 않게)."""
+    if CC.latActive and abs(self.apply_angle_last) > ANGLE_MAX:
+      lost = bool(getattr(CS, "pv5_aci_fault", 0) & 5) or not getattr(CS, "pv5_aci_active", True)
+      self.angle_test_t = self.angle_test_t + DT_CTRL if lost else 0.0
+      if self.angle_test_t >= 0.03:
+        self.angle_test_off = True
+    else:
+      self.angle_test_t = 0.0
+    want = bool(getattr(CC.cruiseControl, "junpilotBigTurnTest", False)) and not self.angle_test_off and CS.out.vEgoRaw < ANGLE_TEST_SPEED
+    if not CC.latActive:
+      self.angle_max = ANGLE_MAX
+    elif want:
+      self.angle_max = ANGLE_MAX_TEST
+    else:
+      self.angle_max = max(self.angle_max - 0.5, ANGLE_MAX)
+    return self.angle_max
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -259,7 +298,13 @@ class CarController(CarControllerBase):
       wheel = CS.out.steeringAngleDeg
       into = 1.0 if wheel > 0 else -1.0  # 커브 안쪽 방향
       sharp_drv = sharp and self.driver_tq_f * into > SHARP_YIELD_TORQUE and (wheel - self.apply_angle_last) * into > SHARP_YIELD_LEAD
-      if ((low_turn and tq > TURN_YIELD_TORQUE) or sharp_drv) and not assisting:
+      side = 1.0 if self.driver_tq_f > 0 else -1.0
+      together = (quick_on and actuators.steeringAngleDeg * side > TURN_SHARE_ANGLE and
+                  abs(actuators.steeringAngleDeg) < self.angle_max and (wheel - actuators.steeringAngleDeg) * side < TURN_SHARE_OVER)
+      # 오파가 돌릴 수 있는 끝까지 돌렸는데 길은 더 꺾여 있고 운전자도 그쪽으로 밀면, 버티지 않고 바로 넘김
+      at_limit = (quick_on and CC.latActive and CS.out.vEgoRaw < SHARP_YIELD_SPEED and tq > TURN_SHARE_TORQUE and
+                  actuators.steeringAngleDeg * side > self.angle_max + 5. and self.apply_angle_last * side > self.angle_max - 1.)
+      if (((low_turn and tq > (TURN_SHARE_TORQUE if quick_on else TURN_YIELD_TORQUE)) or sharp_drv) and not assisting and not (together and not self.turn_yield)) or at_limit:
         if not self.turn_yield:
           self.sharp_yield = sharp and not low_turn
         self.turn_yield = True
@@ -269,10 +314,14 @@ class CarController(CarControllerBase):
         straight = abs(wheel) < QUICK_LOW_ANGLE and not (CS.out.leftBlinker or CS.out.rightBlinker)
         end_tq, hold = (QUICK_DONE_END if straight else QUICK_TURN_END) if quick_on else (40., 0.0)
         self.yield_off_t = self.yield_off_t + DT_CTRL if tq < end_tq else 0.0
-        if not CC.latActive or (tq < end_tq and self.yield_off_t >= hold) or CS.out.vEgoRaw > end_speed:
+        self.together_t = self.together_t + DT_CTRL if (together and tq < TURN_SHARE_BACK[0]) else 0.0
+        rejoin = self.together_t >= TURN_SHARE_BACK[1]
+        if rejoin or not CC.latActive or (tq < end_tq and self.yield_off_t >= hold) or CS.out.vEgoRaw > end_speed:
           self.turn_yield = False
       if was_yield and not self.turn_yield:
-        self.turn_release = TURN_YIELD_RELEASE_TIME
+        self.turn_release = TURN_YIELD_RELEASE_TIME if not (quick_on and self.together_t > 0) else 0.0
+        self.share_back = quick_on and CC.latActive   # 같이 잡기로 돌아갈 때 속도 제한만 둠
+        self.together_t = 0.0
       elif self.turn_release > 0:
         self.turn_release = max(self.turn_release - DT_CTRL, 0.0) if CC.latActive else 0.0
 
@@ -360,8 +409,9 @@ class CarController(CarControllerBase):
         self.angle_target_f = CS.out.steeringAngleDeg + (help_deg if self.turn_yield else 0.0)  # 양보 중엔 운전자가 돌린 각도를 그대로 따라감 (버티지 않음)
         self.angle_hold = CS.out.steeringAngleDeg
       rate = float(np.interp(v_kph, ANGLE_RATE_KPH, ANGLE_RATE_BY_SPEED))
-      if self.params.ANGLE_LIMITS.MAX_ANGLE_RATE != rate:
-        self.params.ANGLE_LIMITS = replace(CarControllerParams.ANGLE_LIMITS, MAX_ANGLE_RATE=rate)
+      angle_max = self._update_angle_max(CC, CS)
+      if self.params.ANGLE_LIMITS.MAX_ANGLE_RATE != rate or self.params.ANGLE_LIMITS.STEER_ANGLE_MAX != angle_max:
+        self.params.ANGLE_LIMITS = replace(CarControllerParams.ANGLE_LIMITS, MAX_ANGLE_RATE=rate, STEER_ANGLE_MAX=angle_max)
       self.apply_angle_last = apply_steer_angle_limits_vm(self.angle_target_f, self.apply_angle_last, CS.out.vEgoRaw,
                                                           CS.out.steeringAngleDeg, CC.latActive, self.params, self.VM)
       # 조향 힘(토크 비율): 당근파일럿처럼 운전자가 확실히 돌리면 천천히 낮추고, 손을 놓으면 서서히 회복.
@@ -379,19 +429,19 @@ class CarController(CarControllerBase):
           keep = float(np.interp(abs(actuators.steeringAngleDeg), UNWIND_KEEP_ANGLE, UNWIND_KEEP_GAIN))
           self.angle_gain = max(self.angle_gain - UNWIND_GAIN_DOWN, min(keep, self.angle_gain))
         elif quick and self.share > 0.0:
-          max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
+          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, quick)
           low = float(np.interp(max(abs(actuators.steeringAngleDeg), abs(wheel)), SHARE_GAIN_ANGLE, SHARE_GAIN))
           goal = max_gain + self.share * (low - max_gain)
           self.angle_gain = float(np.clip(goal, self.angle_gain - SHARE_GAIN_DOWN, self.angle_gain + SHARE_GAIN_UP))
         elif assisting:
           # 같이 돌리는 중: 힘을 빼지 않음 (빠져 있었으면 평소처럼 회복)
-          max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
+          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, quick)
           self.angle_gain = min(self.angle_gain + self.params.ANGLE_TORQUE_GAIN_UP, max_gain)
         elif tq > ANGLE_OVERRIDE_TORQUE and not quick:
           self.angle_gain = max(self.angle_gain - self.params.ANGLE_TORQUE_GAIN_DOWN, self.params.ANGLE_TORQUE_GAIN_OVERRIDE)
         elif quick or tq < ANGLE_OVERRIDE_TORQUE * 0.6:
           # 저속은 조향 힘을 낮춰 덜 딱딱하게 (사람처럼 느슨하게 잡음, 운전자가 끼어들기도 쉬움)
-          max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
+          max_gain = self._max_gain(v_kph, actuators.steeringAngleDeg, quick)
           gain_up = TURN_YIELD_RELEASE_GAIN_UP if (self.turn_release > 0 and v_kph < 40.) else self.params.ANGLE_TORQUE_GAIN_UP
           if quick and self.turn_release <= 0:
             gain_up = SHARE_GAIN_UP

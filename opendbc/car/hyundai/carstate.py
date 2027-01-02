@@ -42,6 +42,7 @@ class CarState(CarStateBase):
     self.pv5_btn_msg = None  # 준파일럿: PV5 0x10B 마지막 값 (버튼 대신 누르기용)
     self.jp_cam_hold = False  # 준파일럿: PV5 순정 크루즈 정차 유지 중
     self.jp_cam_standstill = False  # 준파일럿: PV5 카메라 SCC_CONTROL CRUISE_STANDSTILL 비트 (판다가 롱컨 RES 허용에 쓰는 것과 같음)
+    self.pv5_aci_fault, self.pv5_aci_active = 0, True  # 준파일럿: 각도 조향 고장·작동 상태
     self.lfa_alt = None  # 준파일럿: 카메라의 각도 조향 요청(LFA_ALT 0xCB) 마지막 값
     self.mdps_frames: list[dict] = []
     self.ccnc_frames: list[dict] = []  # 준파일럿: 계기판 표시(0x161) 프레임들
@@ -266,6 +267,12 @@ class CarState(CarStateBase):
     ret.steeringTorqueEps = cp.vl["MDPS"]["MDPS_OutTqVal"]
     ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > self.params.STEER_THRESHOLD, 5)
     ret.steerFaultTemporary = cp.vl["MDPS"]["MDPS_LkaFailSta"] != 0
+    if pv5:
+      # 준파일럿: PV5는 각도 조향이라 고장도 각도 조향(LV2) 쪽 신호로 알린다 (예전엔 안 봤음, 2027-01-03).
+      # 비트 1 = 조향 모터 고장, 비트 4 = 일시 사용 불가. 2(조향 모터 밖의 문제)는 카메라가 쉴 때 평소에도 떠서 뺌
+      self.pv5_aci_fault = int(cp.vl["MDPS"]["MDPS_ADAS_AciFltSig_Lv2"])
+      self.pv5_aci_active = int(cp.vl["MDPS"]["MDPS_ADASAciActvSta_Lv2"]) == 2
+      ret.steerFaultTemporary = ret.steerFaultTemporary or bool(self.pv5_aci_fault & 5)
 
     # TODO: alt signal usage may be described by cp.vl['BLINKERS']['USE_ALT_LAMP']
     left_blinker_sig, right_blinker_sig = "LEFT_LAMP", "RIGHT_LAMP"

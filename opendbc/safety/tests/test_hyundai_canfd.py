@@ -440,6 +440,32 @@ class TestHyundaiCanfdJunpilotPV5(TestHyundaiCanfdLFASteeringAltButtonsBase):
     self.assertFalse(ok)
     self.assertLess(deg, 30)
 
+  def test_pv5_big_angle_only_at_low_speed(self):
+    # (kph, largest angle that must pass, angle that must be blocked)
+    for kph, good, bad in ((10, 139.9, 140.2), (20, 139.9, 140.2), (60, 20, 110)):
+      for sign in (1, -1):
+        self.setUp()
+        for _ in range(6):
+          self._rx(self._speed_msg_pv5(kph))
+        self._set_meas(0)
+        self.safety.set_controls_allowed(True)
+        top = 0.
+        for i in range(round(bad * 10) + 1):
+          self.safety.set_timer(i * 10000)   # 100 Hz
+          if not self._tx(self._lfa_alt_msg(sign * i / 10., True)):
+            break
+          top = i / 10.
+        self.assertGreaterEqual(top, good, (kph, sign))
+        self.assertLess(top, bad, (kph, sign))
+
+  def test_pv5_inactive_angle_still_capped(self):
+    for _ in range(6):
+      self._rx(self._speed_msg_pv5(5))
+    self._set_meas(160)
+    self.safety.set_controls_allowed(False)
+    self.assertTrue(self._tx(self._lfa_alt_msg(119.9, False)))
+    self.assertFalse(self._tx(self._lfa_alt_msg(140, False)))
+
   def test_pv5_angle_bad_state_blocked(self):
     self._set_meas(0)
     self.safety.set_controls_allowed(True)

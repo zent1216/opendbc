@@ -82,30 +82,27 @@ DRIVER_FOLLOW_END_TORQUE = 150.
 DRIVER_FOLLOW_END_TIME = 0.3   # s, 이 토크 아래로 이만큼 있으면 끝 (그다음은 회전 양보처럼 천천히 다시 잡음)
 DRIVER_FOLLOW_HINT = 1.5       # deg, 따라가는 동안에도 모델 쪽으로 이만큼만 살짝 당김 (방향 알려 주기)
 DRIVER_RELEASE_TIME = 1.2      # s
-# 빠른 양보 (12/27 사용자: "핸들에 힘을 줘야 하는 순간에 자꾸 힘겨루기를 한다"). 설정으로 켬
-# 12/27 기록: 30km/h 위에서 힘을 준 160번 중 핸들이 따라온 각은 중앙값 3~7도, 넘기기까지 0.3초 넘게 걸리고 넘긴 뒤에도 힘 85로 버팀.
-# 핸들이 '운전자가 미는 쪽으로 명령보다 앞서 나가면' 의도로 보고 바로 넘긴다. 손만 얹은 것(토크는 있지만 핸들은 명령대로)은 제외.
-# 커브 바깥쪽 토크는 손 무게·반발력일 수 있어 기준을 높인다 (힘을 빼면 핸들이 풀리므로).
-QUICK_TAU = 0.04               # s
-QUICK_TORQUE, QUICK_LEAD = 180., 0.7          # 토크와 앞선 각도(도)
-QUICK_OUT_TORQUE, QUICK_OUT_LEAD = 270., 1.5  # 커브 바깥쪽
+# 나눠 잡기 (설정 '핸들 돌리면 바로 넘겨주고 같이 돌리기'). 2027-01-02 다시 만듦.
+# 12/27 첫 버전은 '다 넘김 / 안 넘김' 둘뿐이라, 살짝만 건드려도 다 넘기고 손 무게(토크 80 위)만으로도 안 돌려받았다
+# (12/31·1/2 시내 8분: 넘긴 시간 24% → 61%, 손을 뗐는데 힘이 없던 시간 17 → 79초. 사용자: "거의 내가 돌린다").
+# 이제 운전자가 미는 힘에 비례해 나눈다. 몫(share) 0 = 오파가 다 잡음, 1 = 운전자를 그대로 따라감.
+# 손만 얹은 힘은 몫 0, 살짝 밀면 그만큼만 비켜 주고 오파도 계속 조향, 세게 밀면 바로 다 넘김. 힘이 빠지면 몫도 곧바로 줄어듦.
+SHARE_TAU = 0.05               # s, 토크 거르기
+SHARE_TORQUE = [150., 300.]    # 이 사이에서 몫 0 → 1
+SHARE_OUT_TORQUE = [230., 380.]   # 커브 바깥쪽: 손 무게·반발력이 섞이므로 더 세게 밀어야
+SHARE_DEEP_TORQUE = [300., 500.]  # 많이 꺾인 급커브의 바깥쪽 (12/22 램프 핸들 풀림)
+SHARE_LEAD = [0.2, 1.0]        # deg, 핸들이 오파가 가려는 각도보다 운전자가 미는 쪽으로 앞서 있어야 (뒤에 있으면 같이 돌리는 중)
+SHARE_UP_TAU, SHARE_DOWN_TAU = 0.06, 0.25   # s, 넘기기는 빠르게, 돌려받기는 부드럽게
+SHARE_GAIN_ANGLE = [10., 40.]  # 몫이 1일 때 조향 힘
+SHARE_GAIN = [40., 85.]
+SHARE_GAIN_DOWN, SHARE_GAIN_UP = 12., 4.    # 프레임당
+SHARE_BACK_RATE = 40.          # deg/s, 돌려받으며 오파 각도로 돌아가는 최고 속도
 QUICK_CURVE_ANGLE = 4.         # deg, 이보다 꺾여 있으면 커브로 봄
-QUICK_DEEP_ANGLE = 45.         # deg, 이보다 꺾인 급커브의 바깥쪽 토크는 원래 기준만 씀 (12/22 램프 핸들 풀림)
-QUICK_TIME = 0.05              # s
-QUICK_GAIN_ANGLE = [10., 40.]  # 넘긴 동안 조향 힘: 직선·완만한 길은 거의 놓고, 많이 꺾인 커브는 85까지만
-QUICK_GAIN = [30., 85.]
-QUICK_GAIN_DOWN = 12.          # 프레임당 (234→30 약 0.17초)
-QUICK_END_TORQUE, QUICK_END_TIME = 80., 0.5   # 놓은 것으로 봄 (짧으면 줬다 뺏기를 되풀이함: 0.12초 82번 → 0.5초 18번)
-QUICK_FREE_TORQUE, QUICK_FREE_TIME = 35., 0.25  # 손을 완전히 뗀 것
-QUICK_BACK_ERR = 2.5           # deg, 오파가 가려는 각도와 이만큼 안이면 '제 궤도' → 바로 다시 잡음
-QUICK_BACK_TORQUE = 100.       # 제 궤도면 이만큼 힘이 남아 있어도
-QUICK_BACK_TIME, QUICK_AWAY_TIME = 0.25, 0.8   # s, 다시 잡는 시간 (제 궤도 / 벗어나 있을 때는 천천히)
-QUICK_BACK_GAIN_UP, QUICK_AWAY_GAIN_UP = 6., 2.5
-# 저속에서 넘겨줬다 도로 뺏기를 되풀이하던 것: 돌리는 도중 힘이 잠깐 약해져도 '놓음'으로 봤음 (순간 토크 40 아래면 바로 끝)
-QUICK_LOW_SPEED = 40. / 3.6    # m/s
-QUICK_LOW_END_TIME = 1.0       # s, 저속에서 핸들이 꺾여 있거나 깜빡이 중이면 이만큼 이어져야 놓은 것
+QUICK_DEEP_ANGLE = 45.         # deg
+# 깜빡이 켠 저속 회전 양보의 끝: 돌리는 도중 힘이 잠깐 약해져도 '놓음'으로 보지 않음. 회전이 끝났으면(핸들 거의 똑바로) 빨리 돌려받음
+QUICK_TURN_END = (40., 1.0)    # (토크, 초) 핸들이 꺾여 있을 때
+QUICK_DONE_END = (110., 0.4)   # 핸들이 거의 똑바르고 깜빡이도 꺼졌을 때
 QUICK_LOW_ANGLE = 8.           # deg
-QUICK_STILL_RATE = 15.         # deg/s, 핸들이 이보다 빨리 움직이는 중이면 '제 궤도'로 보지 않음
 # 같이 돌려주기: 넘긴 동안 명령각을 운전자가 미는 쪽으로 조금 앞세워 힘을 보탬. 운전자 토크가 있어야만, 토크에 비례해서만.
 HELP_TORQUE = [120., 300.]
 HELP_LEAD = 1.5                # deg, 최대 앞세우는 각도
@@ -183,8 +180,8 @@ class CarController(CarControllerBase):
     self.angle_target_f = 0.0
     self.driver_tq_f = 0.0
     self.turn_yield = False
-    self.quick_tq, self.quick_t, self.quick_follow, self.quick_gain_up = 0.0, 0.0, False, 0.0  # 빠른 양보
-    self.quick_free_t, self.quick_rate, self.quick_wheel, self.yield_off_t = 0.0, 0.0, 0.0, 0.0
+    self.quick_tq, self.share, self.yield_off_t = 0.0, 0.0, 0.0  # 나눠 잡기
+    self.share_back = False        # 돌려받아 오파 각도로 돌아가는 중
     self.turn_release = 0.0  # 양보 끝난 뒤 남은 천천히 잡기 시간
     self.drv_follow = False
     self.drv_follow_t = 0.0   # 시작/끝 판단용 누적 시간
@@ -269,54 +266,40 @@ class CarController(CarControllerBase):
       elif self.turn_yield:
         # 핸들을 풀면서 깜빡이가 자동으로 꺼져도, 운전자가 아직 핸들을 잡고 있으면 양보를 유지
         end_speed = (SHARP_YIELD_SPEED if self.sharp_yield else yield_speed) + 10. / 3.6
-        self.yield_off_t = self.yield_off_t + DT_CTRL if tq < 40. else 0.0
-        hold = QUICK_LOW_END_TIME if quick_on else 0.0
-        if not CC.latActive or (tq < 40. and self.yield_off_t >= hold) or CS.out.vEgoRaw > end_speed:
+        straight = abs(wheel) < QUICK_LOW_ANGLE and not (CS.out.leftBlinker or CS.out.rightBlinker)
+        end_tq, hold = (QUICK_DONE_END if straight else QUICK_TURN_END) if quick_on else (40., 0.0)
+        self.yield_off_t = self.yield_off_t + DT_CTRL if tq < end_tq else 0.0
+        if not CC.latActive or (tq < end_tq and self.yield_off_t >= hold) or CS.out.vEgoRaw > end_speed:
           self.turn_yield = False
       if was_yield and not self.turn_yield:
         self.turn_release = TURN_YIELD_RELEASE_TIME
       elif self.turn_release > 0:
         self.turn_release = max(self.turn_release - DT_CTRL, 0.0) if CC.latActive else 0.0
 
-      # 빠른 양보: 의도가 보이면 바로 따라가기로, 놓거나 제 궤도로 돌아오면 바로 끝냄
-      quick = bool(getattr(CC.cruiseControl, "junpilotQuickYield", False)) and CC.latActive
-      self.quick_tq += DT_CTRL / (QUICK_TAU + DT_CTRL) * (CS.out.steeringTorque - self.quick_tq) if quick else -self.quick_tq
+      # 나눠 잡기: 운전자가 미는 힘만큼만 몫을 넘김
+      quick = quick_on and CC.latActive
+      self.quick_tq += DT_CTRL / (SHARE_TAU + DT_CTRL) * (CS.out.steeringTorque - self.quick_tq) if quick else -self.quick_tq
       qtq = abs(self.quick_tq)
-      self.quick_rate += DT_CTRL / (0.1 + DT_CTRL) * ((wheel - self.quick_wheel) / DT_CTRL - self.quick_rate)
-      self.quick_wheel = wheel
       help_deg = 0.0
       if quick:
-        help_deg = HELP_LEAD * float(np.interp(qtq, HELP_TORQUE, [0., 1.]) * np.interp(CS.out.vEgoRaw * 3.6, HELP_SPEED_KPH, [1., 0.]))
-        help_deg *= 1.0 if self.quick_tq > 0 else -1.0
-      if quick and not self.turn_yield and not self.drv_follow and not assisting:
         s = 1.0 if self.quick_tq > 0 else -1.0
-        lead = (wheel - self.apply_angle_last) * s
+        help_deg = s * HELP_LEAD * float(np.interp(qtq, HELP_TORQUE, [0., 1.]) * np.interp(CS.out.vEgoRaw * 3.6, HELP_SPEED_KPH, [1., 0.]))
         bend = max(abs(wheel), abs(actuators.steeringAngleDeg))
         outward = bend > QUICK_CURVE_ANGLE and s * wheel < 0
-        need_tq, need_lead = (QUICK_OUT_TORQUE, QUICK_OUT_LEAD) if outward else (QUICK_TORQUE, QUICK_LEAD)
-        intent = qtq > need_tq and lead > need_lead and not (outward and bend > QUICK_DEEP_ANGLE)
-        self.quick_t = self.quick_t + DT_CTRL if intent else 0.0
-        if self.quick_t >= QUICK_TIME:
-          self.drv_follow, self.drv_follow_t, self.quick_t, self.quick_follow = True, 0.0, 0.0, True
-      elif quick and self.drv_follow:
-        self.quick_follow = True
-        near = abs(actuators.steeringAngleDeg - wheel) < QUICK_BACK_ERR and abs(self.quick_rate) < QUICK_STILL_RATE
-        done = qtq < QUICK_END_TORQUE or (near and qtq < QUICK_BACK_TORQUE)
-        self.quick_t = self.quick_t + DT_CTRL if done else 0.0
-        turning = CS.out.vEgoRaw < QUICK_LOW_SPEED and (abs(wheel) > QUICK_LOW_ANGLE or CS.out.leftBlinker or CS.out.rightBlinker)
-        self.quick_free_t = self.quick_free_t + DT_CTRL if qtq < QUICK_FREE_TORQUE and not turning else 0.0
-        if self.quick_t >= (QUICK_LOW_END_TIME if turning else QUICK_END_TIME) or self.quick_free_t >= QUICK_FREE_TIME:
-          self.drv_follow, self.drv_follow_t, self.quick_t, self.quick_free_t = False, 0.0, 0.0, 0.0
-          self.turn_release = max(self.turn_release, QUICK_BACK_TIME if near else QUICK_AWAY_TIME)
-          self.quick_gain_up = QUICK_BACK_GAIN_UP if near else QUICK_AWAY_GAIN_UP
-          self.quick_follow = False
+        need = SHARE_TORQUE if not outward else SHARE_DEEP_TORQUE if bend > QUICK_DEEP_ANGLE else SHARE_OUT_TORQUE
+        lead = max((wheel - actuators.steeringAngleDeg) * s, (wheel - self.apply_angle_last) * s)
+        want = float(np.interp(qtq, need, [0., 1.]) * np.interp(lead, SHARE_LEAD, [0., 1.])) if not assisting else 0.0
+        tau = SHARE_UP_TAU if want > self.share else SHARE_DOWN_TAU
+        self.share += DT_CTRL / (tau + DT_CTRL) * (want - self.share)
+        if self.turn_yield:
+          self.share = 0.0
+        elif self.share < 0.01:
+          self.share = 0.0
       else:
-        self.quick_t = 0.0
-      if not self.drv_follow:
-        self.quick_follow = False
+        self.share = 0.0
 
       # 운전자 개입 따라가기 (모든 속도)
-      if not CC.latActive or self.turn_yield:
+      if not CC.latActive or self.turn_yield or quick:  # 나눠 잡기를 켜면 이 단계는 쓰지 않음
         if self.drv_follow and CC.latActive:
           self.turn_release = max(self.turn_release, DRIVER_RELEASE_TIME)
         self.drv_follow, self.drv_follow_t = False, 0.0
@@ -325,7 +308,7 @@ class CarController(CarControllerBase):
         if self.drv_follow_t >= DRIVER_FOLLOW_TIME:
           self.drv_follow, self.drv_follow_t = True, 0.0
       else:
-        self.drv_follow_t = self.drv_follow_t + DT_CTRL if tq < DRIVER_FOLLOW_END_TORQUE and not self.quick_follow else 0.0
+        self.drv_follow_t = self.drv_follow_t + DT_CTRL if tq < DRIVER_FOLLOW_END_TORQUE else 0.0
         if self.drv_follow_t >= DRIVER_FOLLOW_END_TIME:
           self.drv_follow, self.drv_follow_t = False, 0.0
           self.turn_release = max(self.turn_release, DRIVER_RELEASE_TIME)  # 손 놓은 뒤 모델 각도로 천천히
@@ -340,8 +323,10 @@ class CarController(CarControllerBase):
         if self.drv_follow:
           # 운전자가 돌린 각도를 기준으로, 모델 쪽으로는 살짝만
           act = CS.out.steeringAngleDeg
-          hint = 0.0 if self.quick_follow else DRIVER_FOLLOW_HINT
-          target = act + float(np.clip(target - act, -hint, hint)) + (help_deg if self.quick_follow else 0.0)
+          target = act + float(np.clip(target - act, -DRIVER_FOLLOW_HINT, DRIVER_FOLLOW_HINT))
+          self.angle_hold = target
+        elif self.share > 0.0:
+          target += self.share * (CS.out.steeringAngleDeg - target + help_deg)
           self.angle_hold = target
         db = float(np.interp(v_kph, LOW_SPEED_KPH, ANGLE_DEADBAND))
         if target > self.angle_hold + db:
@@ -355,7 +340,10 @@ class CarController(CarControllerBase):
         step = DT_CTRL / (tau + DT_CTRL) * (self.angle_hold - self.angle_target_f)
         if self.turn_release > 0:
           step = float(np.clip(step, -TURN_YIELD_RELEASE_RATE * DT_CTRL, TURN_YIELD_RELEASE_RATE * DT_CTRL))
+        elif self.share_back and step * (CS.out.steeringAngleDeg - self.angle_target_f) <= 0:
+          step = float(np.clip(step, -SHARE_BACK_RATE * DT_CTRL, SHARE_BACK_RATE * DT_CTRL))
         self.angle_target_f += step
+        self.share_back = self.share > 0.0 or (self.share_back and quick and abs(self.angle_hold - self.angle_target_f) > 0.5)
         # 핸들 풀림 막지 않기
         act = CS.out.steeringAngleDeg
         tgt = actuators.steeringAngleDeg
@@ -368,7 +356,7 @@ class CarController(CarControllerBase):
           self.angle_target_f = act
           self.angle_hold = act
       else:
-        self.unwind = False
+        self.unwind, self.share_back = False, False
         self.angle_target_f = CS.out.steeringAngleDeg + (help_deg if self.turn_yield else 0.0)  # 양보 중엔 운전자가 돌린 각도를 그대로 따라감 (버티지 않음)
         self.angle_hold = CS.out.steeringAngleDeg
       rate = float(np.interp(v_kph, ANGLE_RATE_KPH, ANGLE_RATE_BY_SPEED))
@@ -390,23 +378,23 @@ class CarController(CarControllerBase):
         elif self.unwind:
           keep = float(np.interp(abs(actuators.steeringAngleDeg), UNWIND_KEEP_ANGLE, UNWIND_KEEP_GAIN))
           self.angle_gain = max(self.angle_gain - UNWIND_GAIN_DOWN, min(keep, self.angle_gain))
-        elif self.quick_follow:
-          low = float(np.interp(max(abs(actuators.steeringAngleDeg), abs(wheel)), QUICK_GAIN_ANGLE, QUICK_GAIN))
-          self.angle_gain = max(self.angle_gain - QUICK_GAIN_DOWN, min(low, self.angle_gain))
+        elif quick and self.share > 0.0:
+          max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
+          low = float(np.interp(max(abs(actuators.steeringAngleDeg), abs(wheel)), SHARE_GAIN_ANGLE, SHARE_GAIN))
+          goal = max_gain + self.share * (low - max_gain)
+          self.angle_gain = float(np.clip(goal, self.angle_gain - SHARE_GAIN_DOWN, self.angle_gain + SHARE_GAIN_UP))
         elif assisting:
           # 같이 돌리는 중: 힘을 빼지 않음 (빠져 있었으면 평소처럼 회복)
           max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
           self.angle_gain = min(self.angle_gain + self.params.ANGLE_TORQUE_GAIN_UP, max_gain)
-        elif tq > ANGLE_OVERRIDE_TORQUE:
+        elif tq > ANGLE_OVERRIDE_TORQUE and not quick:
           self.angle_gain = max(self.angle_gain - self.params.ANGLE_TORQUE_GAIN_DOWN, self.params.ANGLE_TORQUE_GAIN_OVERRIDE)
-        elif tq < ANGLE_OVERRIDE_TORQUE * 0.6:
+        elif quick or tq < ANGLE_OVERRIDE_TORQUE * 0.6:
           # 저속은 조향 힘을 낮춰 덜 딱딱하게 (사람처럼 느슨하게 잡음, 운전자가 끼어들기도 쉬움)
           max_gain = float(np.interp(v_kph, GAIN_SPEED_KPH, GAIN_BY_SPEED))
           gain_up = TURN_YIELD_RELEASE_GAIN_UP if (self.turn_release > 0 and v_kph < 40.) else self.params.ANGLE_TORQUE_GAIN_UP
-          if self.quick_gain_up > 0.0:
-            gain_up = self.quick_gain_up
-            if self.angle_gain + gain_up >= max_gain:
-              self.quick_gain_up = 0.0
+          if quick and self.turn_release <= 0:
+            gain_up = SHARE_GAIN_UP
           if self.angle_gain > max_gain:
             self.angle_gain = max(self.angle_gain - self.params.ANGLE_TORQUE_GAIN_UP, max_gain)
           else:

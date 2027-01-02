@@ -245,67 +245,91 @@ def _settle(sim, tgt, kph, n=500):
   return w
 
 
-def test_quick_yields_fast_and_moves_more():
-  moved = {}
+def test_share_follows_push_in_proportion():
+  """살짝 밀면 조금, 세게 밀면 바로 다 넘김. 설정을 끈 것보다 더 잘 움직임."""
+  res = {}
   for quick in (False, True):
-    sim = Sim(quick)
-    w, t_low = _settle(sim, 0., 60.), None
-    for i in range(60):
-      a, g, *_ = sim.step(0., w, 350, 60.)
-      w = _wheel(w, a, g, 350)
-      t_low = i if t_low is None and g <= 100 else t_low
-    moved[quick] = (w, t_low)
-  assert moved[True][1] is not None and moved[True][1] <= 30, moved
-  assert moved[True][0] > moved[False][0] * 1.5, moved
+    for tq in (100, 220, 400):
+      sim = Sim(quick)
+      w = _settle(sim, 0., 50.)
+      for _ in range(100):
+        a, g, *_ = sim.step(0., w, tq, 50.)
+        w = _wheel(w, a, g, tq)
+      res[quick, tq] = (w, g, sim.cc.share)
+  assert res[True, 100][2] == 0. and res[True, 100][1] > 200, res
+  assert 0.1 < res[True, 220][2] < 0.8 and res[True, 220][1] > 90, res      # 오파도 계속 조향
+  assert res[True, 400][2] > 0.95 and res[True, 400][1] < 86, res   # 크게 꺾이면 85까지만 뺌
+  assert res[True, 400][0] > res[False, 400][0] * 1.3, res
 
 
-def test_quick_resting_hands_do_not_yield():
-  for kph, tgt, tq in ((100., 0., 150), (100., 8., -200), (60., 20., -220), (30., 60., -250), (40., 0., -120)):
+def test_share_comes_back_right_after_release():
+  """2027-01-02 사용자: 살짝 건드리면 주도권을 다 줘 버리고 거의 내가 돌린다."""
+  for kph in (25., 45., 80.):
+    sim = Sim(True)
+    w = _settle(sim, 0., kph)
+    for _ in range(60):
+      a, g, *_ = sim.step(0., w, 400, kph)
+      w = _wheel(w, a, g, 400)
+    peak = w
+    for _ in range(100):      # 손을 얹은 채(토크 90) 힘만 뺌
+      a, g, *_ = sim.step(0., w, 90, kph)
+      w = _wheel(w, a, g, 90)
+    assert g > 150 and w < peak * 0.35, (kph, g, w, peak)
+
+
+def test_share_return_is_smooth():
+  """돌려받을 때 핸들이 튀지 않음 (초당 45도 아래), 지나치지도 않음."""
+  for kph, tq in ((15., 450), (40., 450), (80., 400)):
+    sim = Sim(True)
+    w = _settle(sim, 0., kph)
+    for _ in range(150):
+      a, g, *_ = sim.step(0., w, tq, kph)
+      w = min(_wheel(w, a, g, tq), 25.)
+    fastest, low = 0., 99.
+    for i in range(300):
+      t = tq * max(1. - i / 30., 0.)
+      a0 = sim.cc.apply_angle_last
+      a, g, *_ = sim.step(0., w, t, kph)
+      if not sim.cc.unwind:   # 핸들이 저절로 풀리는 걸 그대로 따라가는 중은 제외
+        fastest = max(fastest, (a0 - a) * 100.)   # 돌아가는 쪽만 (밀 때 따라가는 건 빨라도 됨)
+      w = _wheel(w, a, g, t)
+      low = min(low, w)
+    assert fastest < 45. and low > -1.5 and abs(w) < 1.5 and g > 140, (kph, fastest, low, w, g)
+
+
+def test_share_ignores_resting_hands():
+  for kph, tgt, tq in ((100., 0., 130), (100., 8., -200), (60., 20., -220), (30., 60., -250), (40., 0., -120)):
     sim = Sim(True)
     w = _settle(sim, tgt, kph)
     lowest = 999.
     for _ in range(500):  # 손 무게·반발력이 5초 이어짐
       a, g, *_ = sim.step(tgt, w, tq, kph)
       w, lowest = _wheel(w, a, g, tq), min(lowest, g)
-    assert not sim.cc.drv_follow and lowest > 140, (kph, tgt, tq, lowest)
+    assert lowest > 140, (kph, tgt, tq, lowest)
 
 
-def test_quick_low_speed_does_not_grab_back_mid_turn():
-  for blink in (True, False):
-    sim = Sim(True)
-    w, given, back = _settle(sim, 0., 15.), False, 0
-    for i in range(500):
-      tq = 260 if i % 130 < 80 else 20   # 돌리는 중 0.5초씩 힘이 약해짐
-      a, g, y, _ = sim.step(5., w, tq, 15., blink)
-      w = _wheel(w, a, g, 0) if tq < 100 else min(w + 0.5, 200.)
-      now = y or sim.cc.drv_follow
-      back += given and not now
-      given = given or now
-    assert given and back == 0, (blink, back)
-
-
-def test_quick_takes_back_soon_after_release_on_path():
+def test_share_does_not_oscillate():
+  """토크가 기준 근처에서 흔들려도 줬다 뺏기를 되풀이하지 않음 (조향 힘이 조금만 출렁임)."""
   sim = Sim(True)
-  w = _settle(sim, 0., 60.)
-  for _ in range(35):
-    a, g, *_ = sim.step(0., w, 350, 60.)
-    w = _wheel(w, a, g, 350)
-  assert sim.cc.drv_follow
-  for _ in range(110):   # 손을 놓음, 오파가 가려는 각도도 지금 핸들 근처
-    a, g, *_ = sim.step(w, w, 0, 60.)
-  assert not sim.cc.drv_follow and g > 200
+  w, gs = _settle(sim, 0., 45.), []
+  for i in range(600):
+    tq = 225 + (50 if i % 20 < 10 else -50)
+    a, g, *_ = sim.step(0., w, tq, 45.)
+    w = _wheel(w, a, g, tq)
+    gs.append(g)
+  assert max(gs[200:]) - min(gs[200:]) < 60, (min(gs[200:]), max(gs[200:]))
 
 
-def test_quick_takes_back_smoothly_when_off_path():
+def test_low_speed_blinker_turn_not_grabbed_back():
   sim = Sim(True)
-  w = _settle(sim, 0., 40.)
-  for _ in range(150):
-    a, g, *_ = sim.step(0., w, 450, 40.)
-    w = _wheel(w, a, g, 450)
-  for _ in range(300):
-    a, g, *_ = sim.step(0., w, 0, 40.)
-    w = _wheel(w, a, g, 0)
-  assert abs(w) < 2. and g > 150
+  w, given, back = _settle(sim, 0., 15.), False, 0
+  for i in range(500):
+    tq = 260 if i % 130 < 80 else 20   # 돌리는 중 0.5초씩 힘이 약해짐
+    a, g, y, _ = sim.step(5., w, tq, 15., True)
+    w = _wheel(w, a, g, 0) if tq < 100 else min(w + 0.5, 200.)
+    back += given and not y
+    given = given or y
+  assert given and back == 0
 
 
 def test_help_never_runs_away():
@@ -315,8 +339,7 @@ def test_help_never_runs_away():
     w = _settle(sim, 0., kph)
     for _ in range(300):
       a, g, *_ = sim.step(0., w, 300, kph, kph < 30)
-      if sim.cc.drv_follow or sim.cc.turn_yield:
-        assert a - w < 3.5, (kph, a, w)
+      assert a - w < 3.5, (kph, a, w)
       w = _wheel(w, a, g, 300)
     peak = w
     for _ in range(300):
